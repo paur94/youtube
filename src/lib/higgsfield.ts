@@ -17,6 +17,8 @@ export type HiggsfieldModel = {
   aspectRatios?: readonly string[];
   supportsNegativePrompt: boolean;
   maxImages?: number;
+  /** Body field for the image count, when it is not num_images. */
+  imageCountField?: string;
   /** Body field for the start image, when it is not image_url (Higgsfield) or image (Replicate). */
   imageField?: string;
   /** Accepts this many ordered reference images (image_urls), used to keep characters consistent. */
@@ -62,6 +64,12 @@ const REPLICATE_KLING_PATH = "/models/kwaivgi/kling-v4.0/predictions";
 const KLING_ASPECT_RATIOS = ["16:9", "9:16", "1:1", "21:9"];
 const REPLICATE_KLING_BODY = { resolution: "720p" };
 
+// GPT Image 2 on Replicate (https://replicate.com/openai/gpt-image-2, schema checked November 2026): text to
+// image, with optional input_images used as references (always at high fidelity), 1-10 images per run. The
+// output is an array of image URLs. PNG output because Kling rejects WebP start frames; medium quality matches
+// the Grok keyframes. No negative prompt and no transparent backgrounds.
+const GPT_IMAGE_ASPECT_RATIOS = ["1:1", "3:2", "2:3", "4:3", "3:4", "16:9", "9:16"];
+
 export const HIGGSFIELD_MODELS: readonly HiggsfieldModel[] = [
   {
     id: "soul-standard",
@@ -94,15 +102,19 @@ export const HIGGSFIELD_MODELS: readonly HiggsfieldModel[] = [
     fixedBody: { quality: "medium", resolution: "2k" },
   },
   {
-    id: "wan-3.0-i2v",
-    label: "Wan 3.0 (image to video, 720p, sound, ~$1 per 10s)",
-    path: "/alibaba/wan-3.0/image-to-video",
-    output: "video",
-    input: "image",
-    durationRange: [2, 30],
-    aspectRatios: WAN_ASPECT_RATIOS,
+    id: "replicate-gpt-image-2",
+    label: "GPT Image 2 via Replicate (image, character references)",
+    path: "/models/openai/gpt-image-2/predictions",
+    output: "image",
+    input: "text",
+    aspectRatios: GPT_IMAGE_ASPECT_RATIOS,
     supportsNegativePrompt: false,
-    fixedBody: WAN_BODY,
+    maxImages: 4,
+    imageCountField: "number_of_images",
+    maxReferenceImages: 10,
+    referenceField: "input_images",
+    fixedBody: { quality: "medium", output_format: "png" },
+    provider: "replicate",
   },
   {
     id: "wan-3.0-r2v",
@@ -205,7 +217,8 @@ export const HIGGSFIELD_MODELS: readonly HiggsfieldModel[] = [
 ];
 
 export const DEFAULT_IMAGE_MODEL = "grok-image-2";
-export const DEFAULT_VIDEO_MODEL = "wan-3.0-i2v";
+// Wan 3.0 image to video runs on Replicate; the Higgsfield variant (wan-3.0-i2v) was dropped.
+export const DEFAULT_VIDEO_MODEL = "replicate-wan-3-i2v";
 
 export const HIGGSFIELD_WEB_URL = "https://higgsfield.ai";
 
@@ -264,7 +277,7 @@ export function buildRequestBody(model: HiggsfieldModel, params: GenerationParam
   if (model.maxReferenceImages && params.referenceUrls?.length) {
     body[model.referenceField ?? "image_urls"] = params.referenceUrls.slice(0, model.maxReferenceImages);
   }
-  if (model.maxImages) body.num_images = Math.min(model.maxImages, Math.max(1, params.numImages ?? 1));
+  if (model.maxImages) body[model.imageCountField ?? "num_images"] = Math.min(model.maxImages, Math.max(1, params.numImages ?? 1));
   const duration = modelDuration(model, params.durationSeconds);
   if (duration !== null) body.duration = duration;
   if (model.supportsNegativePrompt && params.negativePrompt?.trim()) {

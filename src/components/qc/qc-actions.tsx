@@ -98,7 +98,7 @@ export function InspectAssetButton({ assetId, inspected, disabled }: { assetId: 
       size="sm"
       variant={inspected ? "ghost" : "outline"}
       disabled={disabled || pending}
-      title="Compares frames of this file with the story, dialogue and reference images (one Claude call)"
+      title="Compares frames of this file with the story, dialogue and reference images (one OpenAI call)"
       onClick={() => run(() => inspectAsset(assetId, inspected))}
     >
       <ScanEyeIcon />

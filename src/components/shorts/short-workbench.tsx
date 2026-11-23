@@ -12,10 +12,26 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import type { SceneOverlay } from "@/lib/overlays";
 import { mediaUrl } from "@/lib/production";
-import { audioSettings, type CaptionCue, MAX_CAPTION_MARGIN, MIN_CAPTION_MARGIN, MUSIC_TYPES, parseCaptionLines, validateCaptions, type VideoSettings } from "@/lib/shorts";
+import {
+  audioSettings,
+  type CaptionCue,
+  joinTimeline,
+  MAX_CAPTION_MARGIN,
+  MAX_TRANSITION_SECONDS,
+  MIN_CAPTION_MARGIN,
+  MIN_TRANSITION_SECONDS,
+  MUSIC_TYPES,
+  parseCaptionLines,
+  shortTransition,
+  TRANSITION_LABELS,
+  TRANSITIONS,
+  type TransitionSettings,
+  validateCaptions,
+  type VideoSettings,
+} from "@/lib/shorts";
 import { computeFraming, OUT_H, overlayMargins } from "@/lib/short-video";
 import { cn } from "@/lib/utils";
-import { rebuildCaptions, removeShortMusic, renderShort, updateCaptions, updateVideoSettings } from "@/server/actions/shorts";
+import { rebuildCaptions, removeShortMusic, renderShort, updateCaptions, updateShortTransition, updateVideoSettings } from "@/server/actions/shorts";
 
 import { VerticalPreview } from "./vertical-preview";
 
@@ -34,6 +50,8 @@ export type WorkbenchProps = {
   /** The scenes' text overlays on the Short's timeline. */
   overlays: SceneOverlay[];
   durationSeconds: number | null;
+  /** A merged Short's scenes, in order; null for a single-scene Short. */
+  parts: { sceneNumber: number; durationSeconds: number }[] | null;
   hook: string;
   hookSeconds: number;
   ffmpegAvailable: boolean;
@@ -119,6 +137,16 @@ export function ShortWorkbench(props: WorkbenchProps) {
           ) : null}
         </div>
       </div>
+
+      {props.parts && (
+        <SceneTransition
+          shortId={props.shortId}
+          parts={props.parts}
+          saved={shortTransition(props.settings)}
+          locked={props.locked || !props.ffmpegAvailable}
+          unsaved={settingsDirty || captionsDirty}
+        />
+      )}
 
       <div className="grid gap-6 lg:grid-cols-2">
         <section className="grid content-start gap-3 rounded-lg border p-4">
@@ -335,6 +363,96 @@ export function ShortWorkbench(props: WorkbenchProps) {
         </section>
       </div>
     </div>
+  );
+}
+
+/**
+ * How a merged Short's scenes are joined, as in the Video Studio. Applying joins the clips again
+ * (the scene clips are only read), so it waits for other edits to be saved first.
+ */
+function SceneTransition({
+  shortId,
+  parts,
+  saved,
+  locked,
+  unsaved,
+}: {
+  shortId: string;
+  parts: { sceneNumber: number; durationSeconds: number }[];
+  saved: TransitionSettings;
+  locked: boolean;
+  unsaved: boolean;
+}) {
+  const id = useId();
+  const [value, setValue] = useState(saved);
+  const [applying, runApply] = useAction();
+  const timeline = joinTimeline(
+    parts.map((p) => p.durationSeconds),
+    value,
+  );
+  const dirty = value.transition !== saved.transition || (value.transition !== "cut" && value.transitionSeconds !== saved.transitionSeconds);
+  const disabled = locked || applying;
+
+  return (
+    <section className="grid content-start gap-3 rounded-lg border p-4 text-sm">
+      <div>
+        <h3 className="font-medium">Between scenes</h3>
+        <p className="text-xs text-muted-foreground">
+          {parts.length} scenes joined into one clip · {timeline.total.toFixed(1)}s{timeline.overlap > 0 && ` · ${timeline.overlap}s transitions`}. Applying
+          joins the clips again and moves the captions with their scenes.
+        </p>
+      </div>
+      <div className="flex flex-wrap gap-1.5">
+        {TRANSITIONS.map((t) => (
+          <Button
+            key={t}
+            size="sm"
+            variant={value.transition === t ? "default" : "outline"}
+            disabled={disabled}
+            onClick={() => setValue((v) => ({ ...v, transition: t }))}
+          >
+            {TRANSITION_LABELS[t]}
+          </Button>
+        ))}
+      </div>
+      {value.transition !== "cut" && (
+        <div className="grid max-w-sm gap-1">
+          <div className="flex justify-between">
+            <Label htmlFor={`${id}-tlen`}>Transition length</Label>
+            <span className="text-xs text-muted-foreground tabular-nums">
+              {value.transitionSeconds.toFixed(1)}s{timeline.overlap < value.transitionSeconds && ` · ${timeline.overlap}s used (half the shortest scene)`}
+            </span>
+          </div>
+          <input
+            id={`${id}-tlen`}
+            type="range"
+            min={MIN_TRANSITION_SECONDS}
+            max={MAX_TRANSITION_SECONDS}
+            step={0.1}
+            value={value.transitionSeconds}
+            disabled={disabled}
+            onChange={(e) =>
+              setValue((v) => ({
+                ...v,
+                transitionSeconds: Number(e.target.value),
+              }))
+            }
+            className="accent-primary"
+          />
+        </div>
+      )}
+      <div className="flex justify-end">
+        <Button
+          variant="outline"
+          disabled={disabled || !dirty || unsaved}
+          title={unsaved ? "Save your changes first" : undefined}
+          onClick={() => runApply(() => updateShortTransition(shortId, value))}
+        >
+          <RefreshCwIcon />
+          {applying ? "Joining…" : "Apply transition"}
+        </Button>
+      </div>
+    </section>
   );
 }
 

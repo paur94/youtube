@@ -34,6 +34,7 @@ import {
 import type { ShortPart } from "@/lib/shorts";
 import { buildPreflightPrompt, buildVisionText, VISION_SYSTEM_PROMPT } from "@/server/ai/qc-prompt";
 import { getClaudeClient, getClaudeConfig, NOT_CONFIGURED_MESSAGE, runStructuredGeneration, type StructuredResult } from "@/server/ai/claude";
+import { getOpenAIConfig, OPENAI_NOT_CONFIGURED_MESSAGE, runOpenAIStructuredGeneration } from "@/server/ai/openai";
 import { downscaleImage, extractFrames, FfmpegError, getFfmpegVersion, probeMedia } from "@/server/media/ffmpeg";
 import { resolveMediaPath } from "@/server/media/storage";
 
@@ -282,10 +283,10 @@ export async function runVisionCheck(assetId: string, force = false): Promise<Qc
 
   const existing = readVisionReport(asset.metadata);
   if (!force && existing && existing.specHash === current.state.specHash) {
-    return { ok: true, message: "Already inspected against the current script. Nothing was sent to Claude." };
+    return { ok: true, message: "Already inspected against the current script. Nothing was sent to OpenAI." };
   }
-  const client = getClaudeClient();
-  if (!client) return { ok: false, message: NOT_CONFIGURED_MESSAGE };
+  const apiKey = process.env.OPENAI_API_KEY?.trim();
+  if (!apiKey) return { ok: false, message: OPENAI_NOT_CONFIGURED_MESSAGE };
   const ffmpeg = Boolean(await getFfmpegVersion());
   const isImage = asset.kind === "image";
   if (!isImage && !ffmpeg) return { ok: false, message: "FFmpeg is needed to extract frames from the clip. Install it or set FFMPEG_PATH." };
@@ -319,33 +320,50 @@ export async function runVisionCheck(assetId: string, force = false): Promise<Qc
     ...sceneRefs.map((a) => ({ label: `scene reference r${a.revision}`, asset: a })),
   ].slice(0, MAX_VISION_REFERENCES);
 
-  const content: Anthropic.Beta.BetaContentBlockParam[] = [];
+  // OpenAI takes every image before the text, so a numbered legend says which image is which.
+  const images: string[] = [];
+  const legend: string[] = [];
   const referenceLabels: string[] = [];
+  const attach = (block: Anthropic.Beta.BetaImageBlockParam, label: string) => {
+    if (block.source.type !== "base64") return false;
+    images.push(`data:${block.source.media_type};base64,${block.source.data}`);
+    legend.push(`Image ${images.length}: ${label}`);
+    return true;
+  };
   for (const ref of refs) {
     const block = await referenceImage(ref.asset, ffmpeg).catch(() => null);
-    if (!block) continue;
-    referenceLabels.push(ref.label);
-    content.push({ type: "text", text: `Reference: ${ref.label}` }, block);
+    if (block && attach(block, `reference: ${ref.label}`)) referenceLabels.push(ref.label);
   }
   if (still) {
-    content.push({ type: "text", text: "Keyframe to inspect:" }, still);
+    attach(still, "keyframe to inspect");
   } else {
-    for (const f of frames) content.push({ type: "text", text: `Frame at ${f.time}s:` }, imageBlock(f.jpeg));
+    for (const f of frames) attach(imageBlock(f.jpeg), `clip frame at ${f.time}s`);
   }
-  const text = buildVisionText({
-    scene: current.qc,
-    shots,
-    bible: plan.continuity?.bible ?? null,
-    frameTimes: frames.map((f) => f.time),
-    referenceLabels,
-    isImage,
-  });
-  content.push({ type: "text", text });
+  const text = [
+    `Attached images, in order:\n${legend.join("\n")}`,
+    buildVisionText({
+      scene: current.qc,
+      shots,
+      bible: plan.continuity?.bible ?? null,
+      frameTimes: frames.map((f) => f.time),
+      referenceLabels,
+      isImage,
+    }),
+  ].join("\n\n");
 
-  const config = getClaudeConfig();
-  const result = await runStructuredGeneration(
-    client,
-    { system: VISION_SYSTEM_PROMPT, user: text, content, model: config.model, effort: config.effort, maxTokens: 16_000, subject: "vision check" },
+  const config = getOpenAIConfig();
+  const result = await runOpenAIStructuredGeneration(
+    { apiKey },
+    {
+      system: VISION_SYSTEM_PROMPT,
+      user: text,
+      images,
+      model: config.model,
+      effort: config.effort,
+      maxOutputTokens: 16_000,
+      subject: "vision check",
+      name: "vision_check",
+    },
     visionResultSchema,
   );
   await logUsage(plan.id, "qc_vision", result);
@@ -518,7 +536,7 @@ export async function selectionBlocker(sceneId: string, assetId: string) {
     return `This version doesn't match the story${first ? `: ${first.message}` : ""}. Fix the prompt and regenerate, or dismiss the issue after checking it yourself.`;
   }
   const replacing = s.scene.selectedAssetId && s.scene.selectedAssetId !== assetId;
-  if (replacing && asset.kind === "video" && (status === "unchecked" || status === "stale") && getClaudeConfig().configured) {
+  if (replacing && asset.kind === "video" && (status === "unchecked" || status === "stale") && getOpenAIConfig().configured) {
     return "Inspect this replacement with the vision check first. The current final clip stays in place until a replacement passes.";
   }
   return null;

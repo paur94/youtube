@@ -195,7 +195,7 @@ export function StoryForm({
             rows={3}
             required
             minLength={3}
-            maxLength={2000}
+            maxLength={4000}
             defaultValue={defaults.topic}
             placeholder="What is the story about?"
             aria-invalid={!!errors?.topic}

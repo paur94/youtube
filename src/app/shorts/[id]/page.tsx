@@ -21,7 +21,6 @@ import { mediaUrl } from "@/lib/production";
 import { approvalBlockers, evaluateQuality, summarizeQuality } from "@/lib/short-qc";
 import { aspectLabel } from "@/lib/short-video";
 import { formatCaptionLines, isShortLocked, scenesLabel } from "@/lib/shorts";
-import { getClaudeConfig } from "@/server/ai/claude";
 import { getOpenAIConfig } from "@/server/ai/openai";
 import { getFfmpegVersion } from "@/server/media/ffmpeg";
 import { getShortStoryQc, shortConsistency } from "@/server/qc/service";
@@ -60,7 +59,6 @@ async function ShortData({ params }: Pick<PageProps<"/shorts/[id]">, "params">) 
   const [short, ffmpeg] = await Promise.all([getShort(id), getFfmpegVersion()]);
   if (!short) notFound();
 
-  const claude = getClaudeConfig();
   const openai = getOpenAIConfig();
   const locked = isShortLocked(short);
   const [consistency, storyQc] = await Promise.all([shortConsistency(short), getShortStoryQc(short)]);
@@ -130,6 +128,14 @@ async function ShortData({ params }: Pick<PageProps<"/shorts/[id]">, "params">) 
               captionsReviewed={short.captionsReviewed}
               overlays={short.overlays}
               durationSeconds={probe?.durationSeconds ?? null}
+              parts={
+                short.parts?.length && short.parts.length > 1
+                  ? short.parts.map((p) => ({
+                      sceneNumber: p.sceneNumber,
+                      durationSeconds: p.durationSeconds,
+                    }))
+                  : null
+              }
               hook={short.hook}
               hookSeconds={short.hookSeconds}
               ffmpegAvailable={Boolean(ffmpeg)}
@@ -175,7 +181,7 @@ async function ShortData({ params }: Pick<PageProps<"/shorts/[id]">, "params">) 
         </div>
       </div>
 
-      {storyQc && <ShortStoryQcCard qc={storyQc} sourceAssetId={short.sourceAssetId} canInspect={claude.configured} locked={locked} />}
+      {storyQc && <ShortStoryQcCard qc={storyQc} sourceAssetId={short.sourceAssetId} canInspect={openai.configured} locked={locked} />}
 
       <div className="grid gap-6 xl:grid-cols-3">
         <Card className="xl:col-span-2">

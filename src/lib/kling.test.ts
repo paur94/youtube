@@ -144,7 +144,7 @@ describe("Kling 4.0 keyframe requests", () => {
 
   it("only the Kling start-frame model takes keyframes", () => {
     expect(supportsKeyframes(kling)).toBe(true);
-    for (const id of ["replicate-wan-3-i2v", "wan-3.0-i2v", "replicate-kling-4-t2v", "replicate-kling-4-r2v"]) {
+    for (const id of ["replicate-wan-3-i2v", "replicate-kling-4-t2v", "replicate-kling-4-r2v"]) {
       expect(supportsKeyframes(getHiggsfieldModel(id))).toBe(false);
     }
   });
@@ -172,7 +172,7 @@ describe("Kling 4.0 keyframe requests", () => {
     const onlyStart = buildRequestBody(kling, { prompt: "p", aspectRatio: "16:9", durationSeconds: 5, imageUrl: "https://x/s.png", middleImageUrls: [] });
     expect(onlyStart).not.toHaveProperty("middle_images");
     expect(onlyStart).not.toHaveProperty("end_image");
-    for (const id of ["replicate-wan-3-i2v", "wan-3.0-i2v"]) {
+    for (const id of ["replicate-wan-3-i2v"]) {
       const wan = buildRequestBody(getHiggsfieldModel(id)!, {
         prompt: "p",
         aspectRatio: "16:9",

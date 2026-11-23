@@ -70,6 +70,80 @@ export type ShortPart = {
 
 export const MERGE_MAX_SCENES = 20;
 
+// Transitions between joined clips. Shared with the Video Studio (lib/long-video re-exports them).
+export const TRANSITIONS = ["cut", "crossfade", "dip"] as const;
+export type Transition = (typeof TRANSITIONS)[number];
+
+export const TRANSITION_LABELS: Record<Transition, string> = {
+  cut: "Hard cut",
+  crossfade: "Crossfade",
+  dip: "Dip to black",
+};
+
+export const MIN_TRANSITION_SECONDS = 0.2;
+export const MAX_TRANSITION_SECONDS = 2;
+
+export const transitionSettingsSchema = z.object({
+  transition: z.enum(TRANSITIONS),
+  transitionSeconds: z.coerce.number().min(MIN_TRANSITION_SECONDS).max(MAX_TRANSITION_SECONDS),
+});
+
+export type TransitionSettings = z.infer<typeof transitionSettingsSchema>;
+
+const round2 = (n: number) => Math.round(n * 100) / 100;
+
+/**
+ * Where each clip starts once joined. Transitions overlap neighbouring clips, so each one starts
+ * `overlap` seconds before the previous one ends. The overlap is capped at half the shortest clip
+ * so a transition never swallows a whole clip.
+ */
+export function joinTimeline(lengths: number[], settings: TransitionSettings) {
+  const shortest = lengths.length ? Math.min(...lengths) : 0;
+  const overlap = settings.transition === "cut" || lengths.length < 2 ? 0 : round2(Math.min(settings.transitionSeconds, shortest / 2));
+  let t = 0;
+  const segments = lengths.map((length, i) => {
+    const start = round2(t);
+    t += length - (i < lengths.length - 1 ? overlap : 0);
+    return { start, length };
+  });
+  return { segments, overlap, total: round2(t) };
+}
+
+/** A merged Short's transition. Shorts merged before it could be chosen were joined with hard cuts. */
+export function shortTransition(settings: Pick<VideoSettings, "transition" | "transitionSeconds">): TransitionSettings {
+  return {
+    transition: settings.transition ?? "cut",
+    transitionSeconds: settings.transitionSeconds ?? 0.5,
+  };
+}
+
+/** Where each part of a merged Short starts on its joined clip. */
+export function partStarts(parts: Pick<ShortPart, "durationSeconds">[], settings: Pick<VideoSettings, "transition" | "transitionSeconds">) {
+  return joinTimeline(
+    parts.map((p) => p.durationSeconds),
+    shortTransition(settings),
+  ).segments.map((s) => s.start);
+}
+
+/**
+ * Moves captions along with their part when the parts' start times change (a new transition):
+ * each cue belongs to the last part that started at or before it.
+ */
+export function retimeCaptions(cues: CaptionCue[], oldStarts: number[], newStarts: number[]): CaptionCue[] {
+  return cues.map((cue) => {
+    let part = 0;
+    oldStarts.forEach((start, i) => {
+      if (start <= cue.start + 0.001) part = i;
+    });
+    const shift = (newStarts[part] ?? oldStarts[part]) - oldStarts[part];
+    return {
+      start: round1(Math.max(0, cue.start + shift)),
+      end: round1(Math.max(0, cue.end + shift)),
+      text: cue.text,
+    };
+  });
+}
+
 /** "Scene 3", "Scenes 2–4" or "Scenes 2, 3, 5". */
 export function scenesLabel(short: { sceneNumber: number; parts: ShortPart[] | null }) {
   const numbers = short.parts?.length ? short.parts.map((p) => p.sceneNumber) : [short.sceneNumber];
@@ -108,6 +182,12 @@ export const videoSettingsSchema = z.object({
   musicVolume: z.coerce.number().min(0).max(1).optional(),
   /** Lowers the music while the clip's own sound plays. */
   duckMusic: z.boolean().optional(),
+  /**
+   * How a merged Short's scenes are joined. Changing it joins the clips again, so only
+   * updateShortTransition sets it: updateVideoSettings keeps the stored value. Read it through shortTransition().
+   */
+  transition: z.enum(TRANSITIONS).optional(),
+  transitionSeconds: z.coerce.number().min(MIN_TRANSITION_SECONDS).max(MAX_TRANSITION_SECONDS).optional(),
 });
 
 export type VideoSettings = z.infer<typeof videoSettingsSchema>;
@@ -250,19 +330,28 @@ export function buildCaptionsFromDialogue(
 }
 
 /**
- * Estimated captions for clips joined back to back: each scene's dialogue is spread over its own
- * clip, then shifted by the length of the clips before it.
+ * Estimated captions for joined clips: each scene's dialogue is spread over its own clip, then
+ * shifted to where the clip starts (`starts`; back to back when left out). Where a transition
+ * overlaps two clips, a cue ends when the next one begins.
  */
-export function buildMergedCaptions(parts: { dialogue: StoryScene["dialogue"]; durationSeconds: number }[]): CaptionCue[] {
+export function buildMergedCaptions(parts: { dialogue: StoryScene["dialogue"]; durationSeconds: number }[], starts?: number[]): CaptionCue[] {
   let offset = 0;
   const cues: CaptionCue[] = [];
-  for (const part of parts) {
+  parts.forEach((part, i) => {
+    const start = starts?.[i] ?? offset;
     for (const c of buildCaptionsFromDialogue(part.dialogue, part.durationSeconds)) {
-      cues.push({ start: round1(c.start + offset), end: round1(c.end + offset), text: c.text });
+      cues.push({
+        start: round1(c.start + start),
+        end: round1(c.end + start),
+        text: c.text,
+      });
     }
-    offset += part.durationSeconds;
-  }
-  return cues;
+    offset = start + part.durationSeconds;
+  });
+  return cues.map((cue, i) => {
+    const next = cues[i + 1];
+    return next && cue.end > next.start && next.start - cue.start >= 0.2 ? { ...cue, end: next.start } : cue;
+  });
 }
 
 function formatSeconds(n: number) {

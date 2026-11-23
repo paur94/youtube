@@ -16,7 +16,7 @@ import {
 } from "@/db/schema";
 import { readOverlays, type SceneOverlay, sequenceOverlays } from "@/lib/overlays";
 import { type QualityInput } from "@/lib/short-qc";
-import { QUEUE_STATUSES, renderKey } from "@/lib/shorts";
+import { partStarts, QUEUE_STATUSES, renderKey } from "@/lib/shorts";
 
 const orderBy = [
   asc(shorts.planId),
@@ -25,11 +25,12 @@ const orderBy = [
   asc(shorts.createdAt),
 ] as const;
 
-type ShortSource = Pick<Short, "sceneId" | "parts" | "sourceProbe">;
+type ShortSource = Pick<Short, "sceneId" | "parts" | "sourceProbe" | "videoSettings">;
 
 /**
  * The Shorts with their scenes' current text overlays on each Short's timeline (a merged Short's
- * scenes back to back). Overlays live on the scenes, so edits there make a render out of date.
+ * scenes where its transition places them). Overlays live on the scenes, so edits there make a
+ * render out of date.
  */
 export async function withOverlays<T extends ShortSource>(list: T[]): Promise<(T & { overlays: SceneOverlay[] })[]> {
   const sceneIds = [...new Set(list.flatMap((s) => (s.parts?.length ? s.parts.map((p) => p.sceneId) : [s.sceneId])))].filter(
@@ -40,12 +41,26 @@ export async function withOverlays<T extends ShortSource>(list: T[]): Promise<(T
     : [];
   const byScene = new Map(rows.map((r) => [r.id, readOverlays(r.overlays)]));
   const of = (sceneId: string | null) => (sceneId ? (byScene.get(sceneId) ?? []) : []);
-  return list.map((s) => ({
-    ...s,
-    overlays: s.parts?.length
-      ? sequenceOverlays(s.parts.map((p) => ({ overlays: of(p.sceneId), durationSeconds: p.durationSeconds })))
-      : sequenceOverlays([{ overlays: of(s.sceneId), durationSeconds: s.sourceProbe?.durationSeconds ?? Number.POSITIVE_INFINITY }]),
-  }));
+  return list.map((s) => {
+    const starts = s.parts?.length ? partStarts(s.parts, s.videoSettings) : [];
+    return {
+      ...s,
+      overlays: s.parts?.length
+        ? sequenceOverlays(
+            s.parts.map((p, i) => ({
+              overlays: of(p.sceneId),
+              durationSeconds: p.durationSeconds,
+              start: starts[i],
+            })),
+          )
+        : sequenceOverlays([
+            {
+              overlays: of(s.sceneId),
+              durationSeconds: s.sourceProbe?.durationSeconds ?? Number.POSITIVE_INFINITY,
+            },
+          ]),
+    };
+  });
 }
 
 export async function listShorts() {

@@ -20,19 +20,27 @@ import {
   DEFAULT_VIDEO_SETTINGS,
   isPublishable,
   isShortLocked,
+  joinTimeline,
   MERGE_MAX_SCENES,
   mergedTitle,
   normalizeHashtags,
   parseCaptionLines,
   parseMetricsForm,
   parseShortMetadataForm,
+  partStarts,
   publishOrderSchema,
   renderKey,
+  retimeCaptions,
   SHORT_MAX_SECONDS,
   shortAnalysisSchema,
   type ShortMetadataState,
   type ShortPart,
   type ShortStatus,
+  shortTransition,
+  TRANSITION_LABELS,
+  type TransitionSettings,
+  transitionSettingsSchema,
+  type VideoSettings,
   videoSettingsSchema,
 } from "@/lib/shorts";
 import type { StoryContent } from "@/lib/stories";
@@ -172,7 +180,7 @@ async function loadMergeScenes(
 }
 
 /** Joins the scenes' clips into a new source file in the Short's folder. The scene clips are only read. */
-async function joinSceneClips(shortId: string, rows: SceneClipRow[]) {
+async function joinSceneClips(shortId: string, rows: SceneClipRow[], transition: TransitionSettings) {
   const probes: (MediaProbe & { durationSeconds: number })[] = [];
   for (const { scene, asset } of rows) {
     const probe = await probeMedia(asset.filePath!);
@@ -181,9 +189,14 @@ async function joinSceneClips(shortId: string, rows: SceneClipRow[]) {
     }
     probes.push({ ...probe, durationSeconds: probe.durationSeconds });
   }
-  const total = probes.reduce((sum, p) => sum + p.durationSeconds, 0);
-  if (total > SHORT_MAX_SECONDS) {
-    return { error: `Together the scenes run ${Math.round(total)}s; a Short may be at most ${SHORT_MAX_SECONDS}s` };
+  const timeline = joinTimeline(
+    probes.map((p) => p.durationSeconds),
+    transition,
+  );
+  if (timeline.total > SHORT_MAX_SECONDS) {
+    return {
+      error: `Together the scenes run ${Math.round(timeline.total)}s; a Short may be at most ${SHORT_MAX_SECONDS}s`,
+    };
   }
   const filePath = await joinClips({
     clips: rows.map(({ asset }, i) => ({ filePath: asset.filePath!, durationSeconds: probes[i].durationSeconds, hasAudio: probes[i].hasAudio, fps: probes[i].fps })),
@@ -191,6 +204,7 @@ async function joinSceneClips(shortId: string, rows: SceneClipRow[]) {
     height: probes[0].height!,
     folder: `shorts/${shortId}`,
     fileName: `joined-${randomUUID()}.mp4`,
+    transition,
   });
   const parts: ShortPart[] = rows.map(({ scene, asset }, i) => ({
     sceneId: scene.id,
@@ -205,7 +219,13 @@ async function joinSceneClips(shortId: string, rows: SceneClipRow[]) {
     filePath,
     probe: await probeMedia(filePath),
     parts,
-    captions: buildMergedCaptions(rows.map(({ scene }, i) => ({ dialogue: scene.dialogue, durationSeconds: probes[i].durationSeconds }))),
+    captions: buildMergedCaptions(
+      rows.map(({ scene }, i) => ({
+        dialogue: scene.dialogue,
+        durationSeconds: probes[i].durationSeconds,
+      })),
+      timeline.segments.map((s) => s.start),
+    ),
   };
 }
 
@@ -236,7 +256,7 @@ export async function mergeScenesIntoShort(sceneIds: string[]): Promise<ActionRe
     }
 
     const id = randomUUID();
-    const joined = await joinSceneClips(id, rows);
+    const joined = await joinSceneClips(id, rows, shortTransition(DEFAULT_VIDEO_SETTINGS));
     if (joined.error !== null) return { ok: false, message: joined.error };
     const title = mergedTitle(rows.map((r) => r.scene.title));
     await db.insert(shorts).values({
@@ -271,7 +291,7 @@ export async function switchToCurrentSceneClip(id: string): Promise<ActionResult
       if (sceneIds.length !== short.parts.length) return { ok: false, message: "Some of the scenes no longer exist" };
       const loaded = await loadMergeScenes(sceneIds);
       if (loaded.error !== null) return { ok: false, message: loaded.error };
-      const joined = await joinSceneClips(short.id, loaded.rows);
+      const joined = await joinSceneClips(short.id, loaded.rows, shortTransition(short.videoSettings));
       if (joined.error !== null) return { ok: false, message: joined.error };
       await db
         .update(shorts)
@@ -303,6 +323,86 @@ export async function switchToCurrentSceneClip(id: string): Promise<ActionResult
       .where(eq(shorts.id, short.id));
     revalidateShorts(short.id);
     return { ok: true, message: "Now using the scene's current final clip. Check the captions and render again." };
+  });
+}
+
+/**
+ * Joins a merged Short's clips again with another transition between the scenes. Uses the same
+ * clips as before (not clips replaced since); captions move along with their scene.
+ */
+export async function updateShortTransition(id: string, settings: unknown): Promise<ActionResult> {
+  const shortId = idSchema.safeParse(id);
+  const parsed = transitionSettingsSchema.safeParse(settings);
+  if (!shortId.success) return { ok: false, message: "Invalid Short id" };
+  if (!parsed.success) return { ok: false, message: "Invalid transition" };
+  if (!(await getFfmpegVersion())) {
+    return {
+      ok: false,
+      message: "FFmpeg isn't installed. Install it or set FFMPEG_PATH and FFPROBE_PATH in .env.local, then restart.",
+    };
+  }
+  return guarded("updateShortTransition", async () => {
+    const short = await loadShort(shortId.data);
+    if (!short) return { ok: false, message: "Short not found" };
+    if (isShortLocked(short)) return { ok: false, message: LOCKED };
+    const parts = short.parts;
+    if (!parts || parts.length < 2) return { ok: false, message: "Only a merged Short has transitions between scenes" };
+
+    const before = shortTransition(short.videoSettings);
+    const next = parsed.data;
+    const sameEffect = before.transition === next.transition && (next.transition === "cut" || before.transitionSeconds === next.transitionSeconds);
+    if (sameEffect) return { ok: true, message: "No changes" };
+
+    const probes: MediaProbe[] = [];
+    for (const part of parts) {
+      const probe = await probeMedia(part.filePath).catch(() => null);
+      if (!probe?.width || !probe.height || !probe.durationSeconds) {
+        return {
+          ok: false,
+          message: `Scene ${part.sceneNumber}: the clip is missing or has no measurable video stream`,
+        };
+      }
+      probes.push(probe);
+    }
+    const timeline = joinTimeline(
+      parts.map((p) => p.durationSeconds),
+      next,
+    );
+    const filePath = await joinClips({
+      clips: parts.map((p, i) => ({
+        filePath: p.filePath,
+        durationSeconds: p.durationSeconds,
+        hasAudio: probes[i].hasAudio,
+        fps: probes[i].fps,
+      })),
+      width: probes[0].width!,
+      height: probes[0].height!,
+      folder: `shorts/${short.id}`,
+      fileName: `joined-${randomUUID()}.mp4`,
+      transition: next,
+    });
+    const captions = retimeCaptions(
+      short.captions,
+      partStarts(parts, short.videoSettings),
+      timeline.segments.map((s) => s.start),
+    );
+    await db
+      .update(shorts)
+      .set({
+        sourceFilePath: filePath,
+        sourceProbe: await probeMedia(filePath),
+        captions,
+        captionsReviewed: false,
+        videoSettings: { ...short.videoSettings, ...next },
+        ...afterEdit(short.status),
+      })
+      .where(eq(shorts.id, short.id));
+    revalidateShorts(short.id);
+    const label = next.transition === "cut" ? "hard cuts" : `${TRANSITION_LABELS[next.transition].toLowerCase()} (${timeline.overlap}s)`;
+    return {
+      ok: true,
+      message: `Joined the scenes again with ${label}; captions moved with their scenes. Check them and render again.`,
+    };
   });
 }
 
@@ -609,9 +709,14 @@ export async function updateVideoSettings(id: string, settings: unknown): Promis
     const short = await loadShort(shortId.data);
     if (!short) return { ok: false, message: "Short not found" };
     if (isShortLocked(short)) return { ok: false, message: LOCKED };
-    // The music file is only set by the upload route, never by the client.
-    const next = { ...parsed.data, music: short.videoSettings.music ?? null };
-    const changed = JSON.stringify(next) !== JSON.stringify({ ...short.videoSettings, music: short.videoSettings.music ?? null });
+    // The music file is only set by the upload route and the transition by updateShortTransition, never here.
+    const kept = (s: VideoSettings) => ({
+      music: s.music ?? null,
+      transition: s.transition,
+      transitionSeconds: s.transitionSeconds,
+    });
+    const next = { ...parsed.data, ...kept(short.videoSettings) };
+    const changed = JSON.stringify(next) !== JSON.stringify({ ...short.videoSettings, ...kept(short.videoSettings) });
     await db
       .update(shorts)
       .set({ videoSettings: next, ...(changed ? afterEdit(short.status) : {}) })
@@ -674,7 +779,11 @@ export async function rebuildCaptions(id: string): Promise<ActionResult> {
         : [];
       // A deleted scene keeps its place on the timeline, without captions.
       const captions = buildMergedCaptions(
-        short.parts.map((p) => ({ dialogue: scenes.find((s) => s.id === p.sceneId)?.dialogue ?? [], durationSeconds: p.durationSeconds })),
+        short.parts.map((p) => ({
+          dialogue: scenes.find((s) => s.id === p.sceneId)?.dialogue ?? [],
+          durationSeconds: p.durationSeconds,
+        })),
+        partStarts(short.parts, short.videoSettings),
       );
       await db
         .update(shorts)

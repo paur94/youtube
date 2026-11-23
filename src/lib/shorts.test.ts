@@ -12,13 +12,16 @@ import {
   isOverdue,
   isPublishable,
   isShortLocked,
+  joinTimeline,
   mergedTitle,
   metricState,
   normalizeHashtags,
   parseCaptionLines,
   parseMetricsForm,
   parseShortMetadataForm,
+  partStarts,
   renderKey,
+  retimeCaptions,
   scenesLabel,
   toSrt,
   validateCaptions,
@@ -289,6 +292,63 @@ describe("merged Shorts", () => {
     expect(last.text).toBe("Hi!");
     expect(last.start).toBeCloseTo(14.4);
     expect(last.end).toBeLessThanOrEqual(17);
+  });
+
+  it("places scenes that overlap by a transition, capped at half the shortest scene", () => {
+    expect(
+      joinTimeline([8, 6, 5], {
+        transition: "crossfade",
+        transitionSeconds: 0.8,
+      }),
+    ).toEqual({
+      segments: [
+        { start: 0, length: 8 },
+        { start: 7.2, length: 6 },
+        { start: 12.4, length: 5 },
+      ],
+      overlap: 0.8,
+      total: 17.4,
+    });
+    expect(joinTimeline([8, 1], { transition: "dip", transitionSeconds: 2 }).overlap).toBe(0.5);
+    expect(joinTimeline([8, 6], { transition: "cut", transitionSeconds: 2 }).total).toBe(14);
+    // Shorts merged before transitions existed were joined with hard cuts.
+    expect(partStarts([part(1), part(2), part(3)], DEFAULT_VIDEO_SETTINGS)).toEqual([0, 5, 10]);
+    expect(
+      partStarts([part(1), part(2), part(3)], {
+        ...DEFAULT_VIDEO_SETTINGS,
+        transition: "crossfade",
+        transitionSeconds: 1,
+      }),
+    ).toEqual([0, 4, 8]);
+  });
+
+  it("shifts captions to where each scene starts after a transition", () => {
+    const cues = buildMergedCaptions(
+      [
+        {
+          dialogue: [{ character: "Papa", line: "Look at this paper, it is big." }],
+          durationSeconds: 5,
+        },
+        { dialogue: [{ character: "Mila", line: "Hi!" }], durationSeconds: 3 },
+      ],
+      [0, 4],
+    );
+    expect(cues.at(-1)!.start).toBeGreaterThanOrEqual(4);
+    expect(cues.at(-1)!.start).toBeLessThan(5);
+    cues.forEach((c, i) => i > 0 && expect(c.start).toBeGreaterThanOrEqual(cues[i - 1].end));
+  });
+
+  it("moves edited captions along with their scene when the transition changes", () => {
+    const cues = [
+      { start: 1, end: 3, text: "a" },
+      { start: 5.2, end: 6, text: "b" },
+      { start: 10.5, end: 12, text: "c" },
+    ];
+    expect(retimeCaptions(cues, [0, 5, 10], [0, 4, 8])).toEqual([
+      { start: 1, end: 3, text: "a" },
+      { start: 4.2, end: 5, text: "b" },
+      { start: 8.5, end: 10, text: "c" },
+    ]);
   });
 
   it("titles a merged Short after its scenes", () => {

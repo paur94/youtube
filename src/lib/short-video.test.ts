@@ -149,6 +149,51 @@ describe("joining scene clips", () => {
     expect(args.at(-1)).toBe("out.mp4");
   });
 
+  it("crossfades or dips between clips, overlapping them by the transition length", () => {
+    const clips = [
+      { inputPath: "a.mp4", durationSeconds: 8, hasAudio: true },
+      { inputPath: "b.mp4", durationSeconds: 6, hasAudio: true },
+      { inputPath: "c.mp4", durationSeconds: 5, hasAudio: true },
+    ];
+    const graphOf = (args: string[]) => args[args.indexOf("-filter_complex") + 1];
+    const fade = graphOf(
+      buildJoinArgs({
+        clips,
+        width: 1280,
+        height: 720,
+        fps: 24,
+        outputPath: "o",
+        transition: { transition: "crossfade", transitionSeconds: 0.8 },
+      }),
+    );
+    expect(fade).not.toContain("concat=");
+    expect(fade).toContain("[v0][v1]xfade=transition=fade:duration=0.8:offset=7.2[vx1]");
+    expect(fade).toContain("[vx1][v2]xfade=transition=fade:duration=0.8:offset=12.4[v]");
+    expect(fade).toContain("[ax1][a2]acrossfade=d=0.8:c1=tri:c2=tri[a]");
+    const dip = graphOf(
+      buildJoinArgs({
+        clips,
+        width: 1280,
+        height: 720,
+        fps: 24,
+        outputPath: "o",
+        transition: { transition: "dip", transitionSeconds: 1 },
+      }),
+    );
+    expect(dip).toContain("xfade=transition=fadeblack:duration=1:offset=7");
+    const cut = graphOf(
+      buildJoinArgs({
+        clips,
+        width: 1280,
+        height: 720,
+        fps: 24,
+        outputPath: "o",
+        transition: { transition: "cut", transitionSeconds: 1 },
+      }),
+    );
+    expect(cut).toContain("concat=n=3:v=1:a=1[v][a]");
+  });
+
   it("needs at least two clips", () => {
     expect(() => buildJoinArgs({ clips: [{ inputPath: "a", durationSeconds: 1, hasAudio: true }], width: 2, height: 2, fps: 30, outputPath: "o" })).toThrow();
   });

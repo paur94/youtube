@@ -289,17 +289,24 @@ export function placeOverlays(overlays: SceneOverlay[], frame: Frame, durationSe
 }
 
 /**
- * Overlays on one timeline made of clips played back to back (a merged Short): each clip's
- * overlays are cut to its length and shifted by the clips before it.
+ * Overlays on one timeline made of joined clips (a merged Short): each clip's overlays are cut to
+ * its length and shifted to where the clip starts (`start`; back to back when left out).
  */
-export function sequenceOverlays(clips: { overlays: SceneOverlay[]; durationSeconds: number }[]) {
+export function sequenceOverlays(
+  clips: {
+    overlays: SceneOverlay[];
+    durationSeconds: number;
+    start?: number;
+  }[],
+) {
   let offset = 0;
   return clips.flatMap((clip) => {
+    const start = clip.start ?? offset;
     const shifted = clip.overlays.flatMap((o): SceneOverlay[] => {
       const end = Math.min(o.end, clip.durationSeconds);
-      return o.start < end ? [{ ...o, start: round3(o.start + offset), end: round3(end + offset) }] : [];
+      return o.start < end ? [{ ...o, start: round3(o.start + start), end: round3(end + start) }] : [];
     });
-    offset += clip.durationSeconds;
+    offset = start + clip.durationSeconds;
     return shifted;
   });
 }

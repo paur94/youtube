@@ -7,7 +7,19 @@ import path from "node:path";
 
 import { buildConcatArgs, type EditSettings, parseProgressSeconds, pickFps, type VideoClip } from "@/lib/long-video";
 import { buildOverlayBurnArgs, buildOverlayImageArgs, overlayLayout, placeOverlays, type SceneOverlay } from "@/lib/overlays";
-import { type AudioEdit, type AudioLevels, buildJoinArgs, buildRenderArgs, type Framing, type MediaProbe, OUT_H, OUT_W, parseLoudness, parseProbe } from "@/lib/short-video";
+import {
+  type AudioEdit,
+  type AudioLevels,
+  buildJoinArgs,
+  buildRenderArgs,
+  type Framing,
+  type MediaProbe,
+  OUT_H,
+  OUT_W,
+  parseLoudness,
+  parseProbe,
+} from "@/lib/short-video";
+import type { TransitionSettings } from "@/lib/shorts";
 
 import { resolveMediaPath } from "./storage";
 
@@ -152,6 +164,8 @@ export async function joinClips(input: {
   height: number;
   folder: string;
   fileName: string;
+  /** Hard cuts when left out. */
+  transition?: TransitionSettings;
 }) {
   const relative = `${input.folder}/${input.fileName}`;
   if (input.clips.some((c) => c.filePath === relative)) throw new FfmpegError("Refusing to overwrite a source clip");
@@ -164,6 +178,7 @@ export async function joinClips(input: {
       height: input.height,
       fps: pickFps(input.clips),
       outputPath,
+      transition: input.transition,
     });
     await run(getFfmpegPaths().ffmpeg, args, { timeout: RENDER_TIMEOUT_MS });
     const info = await stat(outputPath);

@@ -134,6 +134,13 @@
       "when": 1794832087804,
       "tag": "0018_generation_gate",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1795422595939,
+      "tag": "0019_replicate_wan_i2v",
+      "breakpoints": true
     }
   ]
 }

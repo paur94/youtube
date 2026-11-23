@@ -2,15 +2,19 @@ import { z } from "zod";
 
 import type { SceneOverlay } from "./overlays";
 import type { CheckStatus } from "./short-qc";
-import { assTime, type AudioLevels, escapeAssText, LOUDNESS_TARGET_LUFS, type MediaProbe } from "./short-video";
+import { assTime, type AudioLevels, escapeAssText, joinGraph, LOUDNESS_TARGET_LUFS, type MediaProbe } from "./short-video";
 import {
   type CaptionCue,
   DESCRIPTION_MAX,
   findMetadataConcerns,
+  joinTimeline,
+  MAX_TRANSITION_SECONDS,
+  MIN_TRANSITION_SECONDS,
   normalizeHashtags,
   SHORT_STATUSES,
   type ShortStatus,
   TITLE_MAX,
+  TRANSITIONS,
   validateCaptions,
 } from "./shorts";
 
@@ -53,18 +57,11 @@ export type VideoClip = {
   overlays?: SceneOverlay[];
 };
 
-export const TRANSITIONS = ["cut", "crossfade", "dip"] as const;
-export type Transition = (typeof TRANSITIONS)[number];
-
-export const TRANSITION_LABELS: Record<Transition, string> = {
-  cut: "Hard cut",
-  crossfade: "Crossfade",
-  dip: "Dip to black",
-};
+export { type Transition, TRANSITION_LABELS, TRANSITIONS } from "./shorts";
 
 export const editSettingsSchema = z.object({
   transition: z.enum(TRANSITIONS),
-  transitionSeconds: z.coerce.number().min(0.2).max(2),
+  transitionSeconds: z.coerce.number().min(MIN_TRANSITION_SECONDS).max(MAX_TRANSITION_SECONDS),
   /** How clips that aren't 16:9 fill the sides: a blurred copy of the picture, or black bars. */
   background: z.enum(["blur", "black"]),
   /** Fade in from and out to black at the very start and end. */
@@ -104,22 +101,12 @@ export function clipLength(clip: Pick<VideoClip, "sourceSeconds" | "trimStart" |
 /** Shortest clip FFmpeg is asked to handle. */
 export const MIN_CLIP_SECONDS = 0.5;
 
-/**
- * Where each clip starts on the final timeline. Transitions overlap neighbouring clips, so each
- * one starts `overlap` seconds before the previous one ends. The overlap is capped at half the
- * shortest clip so a transition never swallows a whole clip.
- */
-export function computeTimeline(clips: Pick<VideoClip, "sourceSeconds" | "trimStart" | "trimEnd">[], settings: Pick<EditSettings, "transition" | "transitionSeconds">) {
-  const lengths = clips.map(clipLength);
-  const shortest = lengths.length ? Math.min(...lengths) : 0;
-  const overlap = settings.transition === "cut" || clips.length < 2 ? 0 : round2(Math.min(settings.transitionSeconds, shortest / 2));
-  let t = 0;
-  const segments = lengths.map((length, i) => {
-    const start = round2(t);
-    t += length - (i < lengths.length - 1 ? overlap : 0);
-    return { start, length };
-  });
-  return { segments, overlap, total: round2(t) };
+/** Where each clip starts on the final timeline (see joinTimeline). */
+export function computeTimeline(
+  clips: Pick<VideoClip, "sourceSeconds" | "trimStart" | "trimEnd">[],
+  settings: Pick<EditSettings, "transition" | "transitionSeconds">,
+) {
+  return joinTimeline(clips.map(clipLength), settings);
 }
 
 export type Timeline = ReturnType<typeof computeTimeline>;
@@ -231,26 +218,15 @@ export function buildConcatArgs(input: {
     );
   });
 
-  if (clips.length === 1) {
-    graph.push("[v0]null[vj]", "[a0]anull[aj]");
-  } else if (timeline.overlap === 0) {
-    graph.push(`${clips.map((_, i) => `[v${i}][a${i}]`).join("")}concat=n=${clips.length}:v=1:a=1[vj][aj]`);
-  } else {
-    const kind = settings.transition === "dip" ? "fadeblack" : "fade";
-    let v = "v0";
-    let a = "a0";
-    for (let i = 1; i < clips.length; i++) {
-      const last = i === clips.length - 1;
-      const vOut = last ? "vj" : `vx${i}`;
-      const aOut = last ? "aj" : `ax${i}`;
-      graph.push(
-        `[${v}][v${i}]xfade=transition=${kind}:duration=${timeline.overlap}:offset=${timeline.segments[i].start}[${vOut}]`,
-        `[${a}][a${i}]acrossfade=d=${timeline.overlap}:c1=tri:c2=tri[${aOut}]`,
-      );
-      v = vOut;
-      a = aOut;
-    }
-  }
+  graph.push(
+    ...joinGraph({
+      count: clips.length,
+      transition: settings.transition,
+      timeline,
+      outV: "vj",
+      outA: "aj",
+    }),
+  );
 
   const videoChain: string[] = [];
   const audioChain: string[] = [];

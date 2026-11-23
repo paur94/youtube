@@ -33,6 +33,7 @@ import {
 } from "@/lib/production";
 import { formatDuration } from "@/lib/stories";
 import { getClaudeConfig } from "@/server/ai/claude";
+import { getOpenAIConfig } from "@/server/ai/openai";
 import { getHiggsfieldConfig } from "@/server/providers/higgsfield";
 import { getReplicateConfig } from "@/server/providers/replicate";
 import { getPlanQcOverview } from "@/server/qc/service";
@@ -200,7 +201,7 @@ async function PlanData({ params }: Pick<PageProps<"/production/[id]">, "params"
             )}
           </Card>
 
-          {plan.scenes.length > 0 && <PlanQcCard planId={plan.id} overview={qcOverview} claudeConfigured={getClaudeConfig().configured} />}
+          {plan.scenes.length > 0 && <PlanQcCard planId={plan.id} overview={qcOverview} claudeConfigured={getClaudeConfig().configured} openaiConfigured={getOpenAIConfig().configured} />}
         </div>
 
         <div className="grid content-start gap-6">

@@ -1,5 +1,5 @@
 import { buildOverlayGraph, type OverlayPlacement } from "./overlays";
-import type { CaptionCue, VideoSettings } from "./shorts";
+import { type CaptionCue, joinTimeline, type Transition, type TransitionSettings, type VideoSettings } from "./shorts";
 
 // Pure helpers for the vertical render: framing geometry (also used by the browser preview),
 // the FFmpeg command line, the burned-in caption file, and parsing FFmpeg/ffprobe output.
@@ -197,10 +197,38 @@ export function buildRenderArgs(input: {
 }
 
 /**
- * Joins scene clips back to back (hard cuts) into one source for a merged Short. Every clip is
- * fitted into the first clip's frame size and padded to its exact length, so caption offsets
- * computed from the probed lengths stay in sync. Encoded near-losslessly: the vertical render
- * encodes it again.
+ * Filter steps that join `[v0][a0]`…`[vN][aN]` into `[outV][outA]`: a concat for hard cuts, else a
+ * chain of xfade/acrossfade steps, each starting where joinTimeline places the next clip.
+ */
+export function joinGraph(input: { count: number; transition: Transition; timeline: ReturnType<typeof joinTimeline>; outV: string; outA: string }) {
+  const { count, timeline } = input;
+  if (count === 1) return [`[v0]null[${input.outV}]`, `[a0]anull[${input.outA}]`];
+  if (timeline.overlap === 0) {
+    return [`${Array.from({ length: count }, (_, i) => `[v${i}][a${i}]`).join("")}concat=n=${count}:v=1:a=1[${input.outV}][${input.outA}]`];
+  }
+  const kind = input.transition === "dip" ? "fadeblack" : "fade";
+  const graph: string[] = [];
+  let v = "v0";
+  let a = "a0";
+  for (let i = 1; i < count; i++) {
+    const last = i === count - 1;
+    const vOut = last ? input.outV : `vx${i}`;
+    const aOut = last ? input.outA : `ax${i}`;
+    graph.push(
+      `[${v}][v${i}]xfade=transition=${kind}:duration=${timeline.overlap}:offset=${timeline.segments[i].start}[${vOut}]`,
+      `[${a}][a${i}]acrossfade=d=${timeline.overlap}:c1=tri:c2=tri[${aOut}]`,
+    );
+    v = vOut;
+    a = aOut;
+  }
+  return graph;
+}
+
+/**
+ * Joins scene clips into one source for a merged Short, with hard cuts or a transition between
+ * them. Every clip is fitted into the first clip's frame size and padded to its exact length, so
+ * caption offsets computed from the probed lengths stay in sync. Encoded near-losslessly: the
+ * vertical render encodes it again.
  */
 export function buildJoinArgs(input: {
   clips: { inputPath: string; durationSeconds: number; hasAudio: boolean }[];
@@ -208,8 +236,18 @@ export function buildJoinArgs(input: {
   height: number;
   fps: number;
   outputPath: string;
+  /** Hard cuts when left out. */
+  transition?: TransitionSettings;
 }) {
   if (input.clips.length < 2) throw new Error("Join at least two clips");
+  const transition = input.transition ?? {
+    transition: "cut",
+    transitionSeconds: 0.5,
+  };
+  const timeline = joinTimeline(
+    input.clips.map((c) => c.durationSeconds),
+    transition,
+  );
   const w = even(input.width);
   const h = even(input.height);
   const args = ["-hide_banner", "-nostdin", "-y"];
@@ -231,7 +269,15 @@ export function buildJoinArgs(input: {
         `apad=whole_dur=${length},atrim=duration=${length},asetpts=PTS-STARTPTS[a${i}]`,
     );
   });
-  graph.push(`${input.clips.map((_, i) => `[v${i}][a${i}]`).join("")}concat=n=${input.clips.length}:v=1:a=1[v][a]`);
+  graph.push(
+    ...joinGraph({
+      count: input.clips.length,
+      transition: transition.transition,
+      timeline,
+      outV: "v",
+      outA: "a",
+    }),
+  );
   args.push(
     "-filter_complex",
     graph.join(";"),

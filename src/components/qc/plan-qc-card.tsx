@@ -10,7 +10,17 @@ import { VisionBadge } from "./vision-badge";
 type Overview = NonNullable<Awaited<ReturnType<typeof getPlanQcOverview>>>;
 
 /** Story-to-video QC for a whole plan: before generation, after generation, and the continuity bible. */
-export function PlanQcCard({ planId, overview, claudeConfigured }: { planId: string; overview: Overview; claudeConfigured: boolean }) {
+export function PlanQcCard({
+  planId,
+  overview,
+  claudeConfigured,
+  openaiConfigured,
+}: {
+  planId: string;
+  overview: Overview;
+  claudeConfigured: boolean;
+  openaiConfigured: boolean;
+}) {
   const allCurrent = Boolean(overview.bible) && overview.scenes.every((s) => s.preflightCurrent);
   const failed = overview.scenes.filter((s) => s.needsRegeneration).map((s) => s.number);
   const bible = overview.bible?.bible;
@@ -20,12 +30,13 @@ export function PlanQcCard({ planId, overview, claudeConfigured }: { planId: str
         <CardTitle>Story QC</CardTitle>
         <CardDescription>
           Script rules run for free on every change. The Claude story check (one call) adds shot lists and a continuity bible; the
-          vision check compares each generated clip with the story. Results are cached until the script changes.
-          {!claudeConfigured && " Add ANTHROPIC_API_KEY to enable the Claude checks."}
+          vision check (OpenAI) compares each generated clip with the story. Results are cached until the script changes.
+          {!claudeConfigured && " Add ANTHROPIC_API_KEY to enable the Claude story check."}
+          {!openaiConfigured && " Add OPENAI_API_KEY to enable the vision check."}
         </CardDescription>
         <CardAction className="flex flex-wrap gap-2">
           <RunPreflightButton planId={planId} current={allCurrent} disabled={!claudeConfigured} />
-          <InspectPlanButton planId={planId} disabled={!claudeConfigured} />
+          <InspectPlanButton planId={planId} disabled={!openaiConfigured} />
           <RegenerateFailedButton planId={planId} scenes={failed} />
         </CardAction>
       </CardHeader>

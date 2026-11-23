@@ -103,6 +103,17 @@ describe("replicateToRemoteStatus", () => {
     });
   });
 
+  it("returns every image of an image model's output", () => {
+    expect(
+      replicateToRemoteStatus({ id: "p", status: "succeeded", output: ["https://x/out-0.png", "https://x/out-1.png"] }),
+    ).toEqual({
+      status: "completed",
+      images: [{ url: "https://x/out-0.png" }, { url: "https://x/out-1.png" }],
+      video: null,
+      expires_at: null,
+    });
+  });
+
   it("treats moderation errors as nsfw and other failures as failed", () => {
     expect(replicateToRemoteStatus({ id: "p", status: "failed", error: "E005: input flagged as sensitive" })).toEqual({
       status: "nsfw",

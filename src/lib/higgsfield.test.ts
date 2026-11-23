@@ -39,20 +39,24 @@ describe("buildRequestBody", () => {
     expect(buildRequestBody(model("soul-standard"), { ...params, referenceUrls: refs })).not.toHaveProperty("image_urls");
   });
 
+  it("sends GPT Image 2 on Replicate its schema fields, references as input_images", () => {
+    const refs = Array.from({ length: 12 }, (_, i) => `https://x/${i}.png`);
+    expect(buildRequestBody(model("replicate-gpt-image-2"), { ...params, numImages: 9, referenceUrls: refs })).toEqual({
+      prompt: "A duckling",
+      quality: "medium",
+      output_format: "png",
+      aspect_ratio: "16:9",
+      input_images: refs.slice(0, 10),
+      number_of_images: 4,
+    });
+    expect(buildRequestBody(model("replicate-gpt-image-2"), params)).not.toHaveProperty("input_images");
+  });
+
   it("sends Soul V2 the prompt only", () => {
     expect(buildRequestBody(model("soul-v2-standard"), params)).toEqual({ prompt: "A duckling" });
   });
 
   it("builds Wan 3.0 requests at 720p with sound and the documented fields only", () => {
-    const i2v = buildRequestBody(model("wan-3.0-i2v"), { ...params, durationSeconds: 40, imageUrl: "https://x/a.png" });
-    expect(i2v).toEqual({
-      prompt: "A duckling",
-      image_url: "https://x/a.png",
-      resolution: "720p",
-      generate_audio: true,
-      aspect_ratio: "16:9",
-      duration: 30,
-    });
     const refs = Array.from({ length: 12 }, (_, i) => `https://x/${i}.png`);
     const r2v = buildRequestBody(model("wan-3.0-r2v"), { ...params, aspectRatio: "9:16", referenceUrls: refs });
     expect(r2v).toMatchObject({ aspect_ratio: "9:16", duration: 7, image_urls: refs.slice(0, 10) });
@@ -62,6 +66,6 @@ describe("buildRequestBody", () => {
   });
 
   it("requires a start image for image-to-video", () => {
-    expect(() => buildRequestBody(model("wan-3.0-i2v"), params)).toThrow(/start image/);
+    expect(() => buildRequestBody(model("replicate-wan-3-i2v"), params)).toThrow(/start image/);
   });
 });

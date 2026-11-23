@@ -25,7 +25,6 @@ import { MODULES } from "@/lib/navigation";
 import { readOverlays } from "@/lib/overlays";
 import { buildGenerationPrompt, buildVideoPrompt, findPromptConcerns, POLLABLE_JOB_STATUSES, resolveLook } from "@/lib/production";
 import { formatDialogue } from "@/lib/stories";
-import { getClaudeConfig } from "@/server/ai/claude";
 import { getOpenAIConfig } from "@/server/ai/openai";
 import { loadClipMusic } from "@/server/production/service";
 import { getHedraConfig } from "@/server/providers/hedra";
@@ -91,7 +90,6 @@ async function SceneData({ params }: Pick<Props, "params">) {
     storyId: detail.plan.storyId,
     characterIds: detail.characterIds,
   });
-  const claude = getClaudeConfig();
   const qcBlockers = generationBlockers(qc.current).map((i) => `Story QC: ${i.message}`);
   const assetQc = { specHash: qc.current.state.specHash, dismissed: qc.current.continuity.dismissed };
 
@@ -316,7 +314,7 @@ async function SceneData({ params }: Pick<Props, "params">) {
                   key={asset.id}
                   asset={toAssetItem(asset, (assetId) => revisions.get(assetId), assetQc)}
                   isFinal={scene.selectedAssetId === asset.id}
-                  canInspect={claude.configured}
+                  canInspect={getOpenAIConfig().configured}
                   overlays={overlays}
                   aspectRatio={plan.aspectRatio}
                 />
