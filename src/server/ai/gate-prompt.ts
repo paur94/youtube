@@ -8,8 +8,18 @@ export type GateAudience = "kids" | "adult";
 
 const AUDIENCE: Record<GateAudience, string> = {
   kids: "an original animated family YouTube channel (children and their parents)",
-  adult: "original short films for grown-ups (non-explicit)",
+  adult: "original short films and animated cartoons for grown-ups (non-explicit)",
 };
+
+/**
+ * Adult Lab only: the reviewer and the inspector judge action by the story world's physics, so stylized cartoon
+ * and fantasy action isn't reported as "impossible", while content involving child characters stays limited.
+ */
+const ADULT_ACTION_RULES = `Cartoon and fantasy action:
+- Judge every action by the physics of the story's world, not by real-world physics. In a cartoon or fantasy world, stylized action is intended: squash-and-stretch jumps, flying, magic powers, energy blasts, monsters and creatures, transformations, slapstick tumbles that end unhurt, fantasy battles. These are never an issue for being impossible in real life. Report an action only when it is ambiguous, contradicts the frames or the rest of the prompt, has no stated start, cause or end, or can't happen in the time given.
+- Fast action reads quickly: a jump, dodge, spin, swing, zap or landing takes about 1-2 seconds, not the 1.5-2 seconds of an ordinary distinct action plus settling time. Don't report a brisk action sequence as not fitting when each quick move gets about a second.
+- Never suggest a fix that calms the action down, removes a monster, battle, chase or jump the prompt asks for, or slows it to make it safer: fix precision, not intensity.
+- Child characters (any character who is a child): action adventure, monsters, chases and age-appropriate peril are fine. Report as critical (group "request") anything romantic, sexual or suggestive involving them, nudity or undressing, blood, wounds or graphic injury, realistic weapons used by or aimed at them, realistic abuse or a child seriously hurt or killed; its fix removes that element and keeps the rest of the action.`;
 
 const GROUPS = `Groups: ${GATE_GROUPS.join(", ")}.
 - frames: what each attached frame shows and whether the start, middle and end frames can be connected by the described action in the time available (same characters, outfits, setting, lighting, camera side and framing; nothing appears or vanishes between frames without a cause; poses that are physically reachable from one frame to the next).
@@ -45,7 +55,7 @@ Earlier review: when <previous_review> is given, start from it. For each of its 
 ${GROUPS}
 
 ${SEVERITY}
-
+${audience === "adult" ? `\n${ADULT_ACTION_RULES}\n` : ""}
 Every critical or warning item needs a "fix": one short imperative sentence that can be added to the prompt (or says what to change), describing what must be visible. Never invent new story events in a fix. Phrase constraints as what is visible ("his body stays straight and horizontal on the table") rather than as a bare prohibition ("he doesn't move"): video models follow descriptions better than negations.
 fit: { fits, secondsNeeded (your estimate for the whole action, also when it fits), detail (one sentence) }.
 promptAdditions: explicit requirements, one per line, that would prevent the critical and warning issues if appended to the prompt. Empty when nothing is needed.
@@ -97,7 +107,7 @@ export function buildGateReviewText(input: GateReviewText) {
 
 export const LAB_CLIP_SYSTEM_PROMPT = `You inspect AI-generated video clips for ${AUDIENCE.adult}. You get frames extracted from one clip (each labelled with its timestamp), the reference images and start frame it was made from, and the exact prompt, dialogue and planned timeline. Compare what is visible with what was asked for.
 
-Check, frame by frame: the planned action happens at the planned time and in order; movements and interactions are physically plausible; characters match the references (face, hair, proportions, outfit) and stay the same from frame to frame; props, environment, lighting and camera position stay consistent; nothing appears, disappears or merges without a cause; the speaking character is the one shown speaking; no visual defects a viewer would notice (extra or missing limbs, melted faces, garbled text, sudden morphing).
+Check, frame by frame: the planned action happens at the planned time and in order; movements and interactions are plausible in the story's world; characters match the references (face, hair, proportions, outfit) and stay the same from frame to frame; props, environment, lighting and camera position stay consistent; nothing appears, disappears or merges without a cause; the speaking character is the one shown speaking; no visual defects a viewer would notice (extra or missing limbs, melted faces, garbled text, sudden morphing).
 
 Roles: the prompt says who moves, who is passive (moved or used by someone else) and what stays still. For everything that should stay still or passive, compare its position, posture and orientation in every frame with the start frame: a passive character who walks, turns, gestures or changes pose on their own, or an object that shifts, is a mistake even when the main action happened. Also check that the right character performs each action with the right object, that contact happens where the prompt says, and that the last frame matches "Ends on".
 
@@ -106,6 +116,9 @@ Severity: "critical" when a viewer would clearly notice or the clip can't be use
 Every issue needs a "fix": one imperative sentence for the prompt that would prevent it on regeneration, phrased as what must be visible rather than as a bare prohibition.
 suggestedPrompt: the motion prompt rewritten, in English, as a complete shot spec (format below) with every fix worked in; no dialogue, no narrator. Don't just append the fixes: put each one where it belongs (Stays still, the beat it concerns, Ends on). Empty when there are no issues.
 summary: one or two sentences, in the language of the prompt.
+
+${ADULT_ACTION_RULES}
+A clip whose action came out tamer, slower or smaller than the prompt asks for (a jump that became a step, a battle that became standing still) is a mistake too.
 
 ${SHOT_SPEC_GUIDE}`;
 

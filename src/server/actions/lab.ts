@@ -28,6 +28,7 @@ import {
   storyFromOutput,
 } from "@/lib/lab";
 import { estimateReplicateCost, REPLICATE_PROVIDER, replicateToRemoteStatus } from "@/lib/replicate";
+import { labChildSafetyBlocker } from "@/lib/lab-qc";
 import { buildLabStoryPrompt } from "@/server/ai/lab-prompt";
 import { acceptLabSceneIssues, labVideoGateBlocker, runLabClipInspection, runLabSceneReview, setLabCheckDismissed, setLabSceneApproval } from "@/server/lab/qc";
 import { getOpenAIConfig, OPENAI_NOT_CONFIGURED_MESSAGE, runOpenAIStructuredGeneration } from "@/server/ai/openai";
@@ -38,8 +39,9 @@ import { getReplicateClient, REPLICATE_NOT_CONFIGURED_MESSAGE, ReplicateError } 
 
 import type { ActionResult } from "./ideas";
 
-// No auth yet: this app only runs locally. Nothing here is checked against the kids-content rules on purpose;
-// the providers' own moderation still applies.
+// No auth yet: this app only runs locally. Nothing here is checked against the Kids Studio's content rules on
+// purpose (monsters, chases and fantasy battles are allowed); the providers' own moderation still applies, and
+// scenes with child characters are blocked from sexual content, nudity and graphic injury (labChildSafety).
 
 const idSchema = z.uuid();
 const DB_ERROR = "Could not reach the database. Is Postgres running (npm run db:up)?";
@@ -319,6 +321,8 @@ export async function generateLabImage(projectId: string, sceneId: string): Prom
   const prepared = await prepareScene(projectId, sceneId);
   if ("error" in prepared) return { ok: false, message: prepared.error };
   if (!prepared.scene.imagePrompt.trim()) return { ok: false, message: "Add an image prompt to the scene first" };
+  const childBlocker = labChildSafetyBlocker(prepared.story, prepared.scene);
+  if (childBlocker) return { ok: false, message: childBlocker };
   const model = getHiggsfieldModel(LAB_IMAGE_MODEL)!;
   const provider = getProvider(model);
   if ("error" in provider) return { ok: false, message: provider.error };

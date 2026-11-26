@@ -189,6 +189,7 @@ Models (`src/lib/higgsfield.ts`), with only documented body fields:
   (`/higgsfield-ai/soul/v2/standard`, prompt only).
 - Video: Wan 3.0 image-to-video, character-references-to-video and text-to-video
   (`/alibaba/wan-3.0/...`, 2–30 s, 720p with native sound), plus Wan 3.0 on Replicate.
+  MAGI-2 image-to-video (`/sand/magi-2/image-to-video`, 4–30 s, 1080p with native sound, $0.08/s).
 - GPT Image isn't available: Higgsfield's API catalog has no GPT Image endpoint. It's only mentioned
   as the renderer behind Ads Studio. Use it in the Higgsfield web app and import the result.
 

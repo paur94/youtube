@@ -49,6 +49,14 @@ const GROK_ASPECT_RATIOS = ["1:1", "1:2", "2:1", "3:2", "2:3", "4:3", "3:4", "16
 const WAN_ASPECT_RATIOS = ["16:9", "4:3", "1:1", "3:4", "9:16"];
 const WAN_BODY = { resolution: "720p", generate_audio: true };
 
+// MAGI-2 by Sand AI (https://open.higgsfield.ai/models/sand/magi-2/image-to-video, schema checked 25 November
+// 2026; it is not in docs.higgsfield.ai yet). $0.08 per second, 1080p only, 4-30s, sound included in the price.
+// The schema rejects unknown fields and has no negative prompt. One generation runs at a time per account
+// across all MAGI-2 modes; further requests wait in the queue. It also takes an optional end_image_url, which
+// is not sent: the scene keyframes are built around Kling's rules.
+const MAGI_ASPECT_RATIOS = ["21:9", "16:9", "4:3", "1:1", "3:4", "9:16"];
+const MAGI_BODY = { resolution: "1080p", generate_audio: true };
+
 // Wan 3.0 on Replicate (https://replicate.com/alibaba/wan-3): one model for text and image to video,
 // $0.10/s at 720p. It always generates sound (checked on an example output: AAC track, no switch in the
 // schema), so the prompt carries the dialogue. No reference images, and aspect_ratio is ignored with a
@@ -138,6 +146,17 @@ export const HIGGSFIELD_MODELS: readonly HiggsfieldModel[] = [
     aspectRatios: WAN_ASPECT_RATIOS,
     supportsNegativePrompt: false,
     fixedBody: WAN_BODY,
+  },
+  {
+    id: "magi-2-i2v",
+    label: "MAGI-2 (image to video, 1080p, sound, ~$0.80 per 10s)",
+    path: "/sand/magi-2/image-to-video",
+    output: "video",
+    input: "image",
+    durationRange: [4, 30],
+    aspectRatios: MAGI_ASPECT_RATIOS,
+    supportsNegativePrompt: false,
+    fixedBody: MAGI_BODY,
   },
   {
     id: "replicate-wan-3-i2v",

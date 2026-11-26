@@ -99,7 +99,46 @@ export type LabGateInput = {
   qc: LabSceneQc;
 };
 
-const NARRATOR_RE = /^\s*(narrator|voice[- ]?over|vo|v\.o\.|announcer)\s*[:(]/i;
+// ---------- Child characters ----------
+// Fantasy action (monsters, chases, jumps, battles, blasts) is allowed with any cast. What stays blocked when a
+// child is in the cast is the content that is never acceptable with children, however it is framed.
+
+const CHILD_LOOK_RE =
+  /\b(?:[0-9]|1[0-2])[- ]?(?:years?|yrs?|y\.?\s?o\b)|\b(?:toddler|baby|infant|preschool(?:er)?|kindergart\w*|child|kid|little (?:boy|girl)|young (?:boy|girl))s?\b/i;
+/** Never with a child in the cast: sexual or suggestive content, nudity, graphic injury, abuse. Blocks generation. */
+const CHILD_FORBIDDEN = [
+  "nude", "naked", "nudity", "topless", "undress\\w*", "lingerie", "underwear", "bikini", "sexy", "sex", "sexual\\w*", "seductive\\w*",
+  "erotic\\w*", "porn\\w*", "romantic\\w*", "romance", "flirt\\w*", "blood\\w*", "bleed\\w*", "gore", "gory", "wounds?", "wounded",
+  "stab\\w*", "decapitat\\w*", "dismember\\w*", "mutilat\\w*", "disembowel\\w*", "tortur\\w*", "abuse\\w*", "suicide", "self-harm",
+];
+/** Realistic weapons and death: worth a second look with a child in the cast, but toy or fantasy uses exist. */
+const CHILD_CAUTION = ["guns?", "pistols?", "rifles?", "knife", "knives", "kill\\w*", "dead", "death", "dies", "die"];
+
+function matchTerms(text: string, terms: string[]) {
+  return [...new Set(terms.flatMap((t) => text.match(new RegExp(`\\b${t}\\b`, "gi")) ?? []).map((w) => w.toLowerCase()))];
+}
+
+/** Cast members described as children (by age under 13 or a word like toddler, kid, little girl). */
+export function labChildCharacters(story: Pick<LabStory, "characters">) {
+  return story.characters.filter((c) => c.name.trim() && CHILD_LOOK_RE.test(c.look)).map((c) => c.name.trim());
+}
+
+/** Wording in a scene that isn't acceptable (forbidden) or needs a second look (caution) with children in the cast. */
+export function labChildSafety(story: Pick<LabStory, "characters">, scene: Pick<LabScene, "imagePrompt" | "videoPrompt" | "dialogue">) {
+  const children = labChildCharacters(story);
+  if (!children.length) return { children, forbidden: [] as string[], caution: [] as string[] };
+  const text = `${scene.imagePrompt}\n${scene.videoPrompt}\n${scene.dialogue}`;
+  return { children, forbidden: matchTerms(text, CHILD_FORBIDDEN), caution: matchTerms(text, CHILD_CAUTION) };
+}
+
+/** Why a scene's image or clip must not be generated because of its child characters, or null. */
+export function labChildSafetyBlocker(story: Pick<LabStory, "characters">, scene: Pick<LabScene, "imagePrompt" | "videoPrompt" | "dialogue">) {
+  const { children, forbidden } = labChildSafety(story, scene);
+  if (!forbidden.length) return null;
+  return `Not allowed with ${children.join(" and ")} in the cast: ${forbidden.map((w) => `"${w}"`).join(", ")}. Remove it; monsters, chases and fantasy battles are fine.`;
+}
+
+const NARRATOR_RE =/^\s*(narrator|voice[- ]?over|vo|v\.o\.|announcer)\s*[:(]/i;
 const DIALOGUE_LINE_RE = /^\s*([^:]{1,60}):\s*\S/;
 
 function dialogueLines(dialogue: string) {
@@ -169,6 +208,17 @@ export function labGateRules(input: LabGateInput): GateCheck[] {
   if (risky.length) {
     add("request", "warning", "Likely to be blocked by moderation", `The prompt uses ${risky.map((w) => `"${w}"`).join(", ")}; providers reject explicit requests and the run is wasted.`, {
       fix: "Describe the moment without explicit wording; imply it instead.",
+    });
+  }
+  const child = labChildSafety(story, scene);
+  if (child.forbidden.length) {
+    add("request", "critical", "Not allowed with child characters", `${child.children.join(" and ")} ${child.children.length === 1 ? "is a child" : "are children"}, and the scene uses ${child.forbidden.map((w) => `"${w}"`).join(", ")}. Sexual or suggestive content, nudity and graphic injury are never generated with children.`, {
+      fix: "Remove that element; cartoon action, monsters, chases and fantasy battles are fine.",
+      hard: true,
+    });
+  } else if (child.caution.length) {
+    add("request", "warning", "Realistic weapons or death with child characters", `The scene uses ${child.caution.map((w) => `"${w}"`).join(", ")} with ${child.children.join(" and ")} in the cast; providers often reject it and it reads harsher than cartoon action.`, {
+      fix: "Use fantasy or toy-like gadgets, and have villains defeated, shrunk, trapped or turned friendly instead.",
     });
   }
 

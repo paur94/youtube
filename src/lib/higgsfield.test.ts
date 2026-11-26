@@ -65,6 +65,20 @@ describe("buildRequestBody", () => {
     expect(buildRequestBody(model("wan-3.0-t2v"), { ...params, durationSeconds: 1 }).duration).toBe(2);
   });
 
+  it("sends MAGI-2 image to video only its schema fields", () => {
+    const magi = model("magi-2-i2v");
+    expect(buildRequestBody(magi, { ...params, aspectRatio: "9:16", durationSeconds: 2, imageUrl: "https://x/start.png" })).toEqual({
+      prompt: "A duckling",
+      resolution: "1080p",
+      generate_audio: true,
+      image_url: "https://x/start.png",
+      aspect_ratio: "9:16",
+      duration: 4,
+    });
+    expect(generatesAudio(magi)).toBe(true);
+    expect(() => buildRequestBody(magi, params)).toThrow(/start image/);
+  });
+
   it("requires a start image for image-to-video", () => {
     expect(() => buildRequestBody(model("replicate-wan-3-i2v"), params)).toThrow(/start image/);
   });

@@ -321,6 +321,8 @@ describe("buildVideoPrompt", () => {
   it("with a start image locks look and outfits to the image and leaves the keyframe prompt and bible out", () => {
     const prompt = buildVideoPrompt({ ...scene, startImage: true });
     expect(prompt).toMatch(/^Soft 3D animation, pastel colours\. A 30-second clip that continues from the first-frame image/);
+    expect(prompt).not.toContain("camera angle");
+    expect(prompt).toContain("moves only as the action below describes");
     expect(prompt).toContain("Characters, exactly as in the first frame: Levon (slim 5-year-old boy with brown eyes); Yana (small 2-year-old toddler girl).");
     expect(prompt).toContain("no costume changes");
     expect(prompt).not.toContain("black T-shirt");

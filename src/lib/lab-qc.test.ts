@@ -148,3 +148,54 @@ describe("long motion prompts", () => {
     expect(labGateRules(input(story())).some((c) => c.label === "Motion prompt is long")).toBe(false);
   });
 });
+
+describe("action cartoons with child characters", () => {
+  const kids = (scene: Partial<LabStory["scenes"][number]>): LabStory => ({
+    ...story(scene),
+    title: "Monster Valley",
+    logline: "Levon and Yana outrun a giant purple monster.",
+    characters: [
+      { name: "Levon", look: "a 5-year-old boy, curly brown hair, red hoodie with a star, blue sneakers" },
+      { name: "Yana", look: "a 2-year-old toddler girl, blond pigtails, yellow raincoat, pink boots" },
+    ],
+  });
+  const spec = (beats: string[]) =>
+    [
+      "Setup: Levon, red hoodie, stands left on a mossy rock; Yana, yellow raincoat, stands right holding Levon's left hand.",
+      "Moves: Levon and Yana, then the monster.",
+      "Stays still: the rocks and trees stay in place.",
+      ...beats,
+      "Camera: tracking shot following Levon and Yana.",
+      "Ends on: Levon and Yana stand together on the far rock, safe.",
+    ].join("\n");
+  const actionPrompts = [
+    ["0-2s: A giant purple monster bursts out from behind the waterfall and roars.", "2-4s: Levon grabs Yana's hand and they sprint away in a wild chase across the meadow."],
+    ["0-2s: Levon does a huge cartoon jump over the lava river, flips in mid-air and lands on the far rock.", "2-4s: Yana bounces after Levon on a springy mushroom."],
+    ["0-2s: Levon fires a sparkling energy blast from Levon's star gauntlet at the villain robot in an epic fantasy battle.", "2-4s: The robot is knocked back, explodes into confetti and the fight is over."],
+    ["0-2s: Yana dodges the dragon's swipe and slides under its tail.", "2-4s: Levon swings a glowing toy sword and the dragon shrinks into a tiny friendly lizard."],
+    ["0-2s: The shadow monster chases Levon and Yana through the dark cave; Levon pulls Yana clear as the monster's claw slams down.", "2-4s: They escape through a glowing portal."],
+  ];
+
+  it.each(actionPrompts)("allows fantasy action: %s", (...beats) => {
+    const checks = labGateRules(input(kids({ videoPrompt: spec(beats), dialogue: "" })));
+    expect(checks.filter((c) => c.status === "critical" && c.label !== "AI review not run")).toEqual([]);
+    expect(checks.some((c) => c.label.includes("child characters"))).toBe(false);
+  });
+
+  it("hard-blocks sexual content or graphic injury with a child in the cast", () => {
+    for (const bad of ["0-4s: Yana undresses on the beach.", "0-4s: The monster bites Levon and blood pours from the wound."]) {
+      const check = labGateRules(input(kids({ videoPrompt: spec([bad]), dialogue: "" }))).find((c) => c.label === "Not allowed with child characters");
+      expect(check).toMatchObject({ status: "critical", hard: true });
+    }
+  });
+
+  it("warns, without blocking, about realistic weapons or death", () => {
+    const checks = labGateRules(input(kids({ videoPrompt: spec(["0-4s: The villain waves a knife and says the kids will die."]), dialogue: "" })));
+    expect(checks.find((c) => c.label === "Realistic weapons or death with child characters")?.status).toBe("warning");
+  });
+
+  it("doesn't apply the child rules to an adult cast", () => {
+    const checks = labGateRules(input(story({ videoPrompt: `${story().scenes[0].videoPrompt}\nSound: a romantic song.` })));
+    expect(checks.some((c) => c.label.includes("child characters"))).toBe(false);
+  });
+});

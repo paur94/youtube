@@ -615,7 +615,7 @@ export type VideoPromptInput = {
   visualStyle?: string | null;
   /** Clip length that will be requested. */
   durationSeconds: number;
-  /** The clip animates a start image, which already fixes the look, outfits, setting and framing. */
+  /** The clip animates a start image, which already fixes the look, outfits, setting and opening framing. */
   startImage: boolean;
   /** The model generates its own sound, so the prompt carries the dialogue. */
   voiced: boolean;
@@ -649,7 +649,9 @@ export function buildVideoPrompt(input: VideoPromptInput) {
   if (input.startImage) {
     parts.push(
       `${style ? `${style}. ` : ""}A ${input.durationSeconds}-second clip that continues from the first-frame image: ` +
-        "keep the characters, their clothes, the setting, the camera angle and the art style exactly as in that image from the first second to the last.",
+        "keep the characters, their clothes, the setting and the art style exactly as in that image from the first second to the last. " +
+        // The camera isn't locked to the image: scene actions describe tracking, pans and push-ins.
+        "The camera starts on that image's framing and then moves only as the action below describes; where the action gives no camera move, it holds steady.",
     );
     if (names.length) {
       const who = input.characters
