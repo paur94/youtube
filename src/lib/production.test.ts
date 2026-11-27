@@ -547,6 +547,10 @@ describe("findPromptConcerns", () => {
     expect(findPromptConcerns("Elmore the legolike block builder with frozen peas")).toEqual([]);
     expect(findPromptConcerns("Original duckling, soft 3D, pastel")).toEqual([]);
   });
+
+  it("allows Pixar as a style name", () => {
+    expect(findPromptConcerns("Pixar-style 3D animation of an original duckling")).toEqual([]);
+  });
 });
 
 describe("scenesFromStory", () => {

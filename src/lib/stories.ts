@@ -4,10 +4,13 @@ import { AGE_GROUPS } from "./ideas";
 
 // Shared by the DB schema, server actions, the Claude prompt and client forms.
 export const STORY_STATUSES = ["draft", "review", "approved"] as const;
-export const REVISION_SOURCES = ["generated", "regenerated", "edited", "restored"] as const;
+export const REVISION_SOURCES = ["generated", "regenerated", "edited", "restored", "manual"] as const;
+/** Who wrote the story's current content: GPT, or the user in the manual editor. */
+export const STORY_SOURCES = ["generated", "manual"] as const;
 
 export type StoryStatus = (typeof STORY_STATUSES)[number];
 export type RevisionSource = (typeof REVISION_SOURCES)[number];
+export type StorySource = (typeof STORY_SOURCES)[number];
 
 export const STORY_STATUS_LABELS: Record<StoryStatus, string> = {
   draft: "Brief only",
@@ -20,6 +23,7 @@ export const REVISION_SOURCE_LABELS: Record<RevisionSource, string> = {
   regenerated: "Regenerated",
   edited: "Edited",
   restored: "Restored",
+  manual: "Written by hand",
 };
 
 export const MIN_DURATION_SECONDS = 15;
@@ -145,7 +149,7 @@ export const REVIEW_CHECK_LABELS: Record<ReviewCheck, string> = {
 // subset of JSON Schema, and the SDK moves unsupported keywords into descriptions.
 const dialogueLineSchema = z.object({ character: z.string(), line: z.string() });
 
-const sceneSchema = z.object({
+export const storySceneSchema = z.object({
   number: z.number(),
   title: z.string(),
   durationSeconds: z.number(),
@@ -170,6 +174,11 @@ export function sceneLookOf(scene: Pick<StoryScene, "looks">, characterName: str
   return scene.looks.find((l) => l.character.trim().toLowerCase() === key)?.look.trim() || null;
 }
 
+export const reviewChecklistSchema = z.array(
+  z.object({ check: z.enum(REVIEW_CHECKS), status: z.enum(["pass", "concern"]), note: z.string() }),
+);
+
+/** What GPT fills (strict structured output). Stored content is the superset `savedStoryContentSchema`. */
 export const storyContentSchema = z.object({
   title: z.string(),
   premise: z.string(),
@@ -181,15 +190,31 @@ export const storyContentSchema = z.object({
   characters: z.array(
     z.object({ name: z.string(), role: z.string(), description: z.string(), visualDescription: z.string() }),
   ),
-  scenes: z.array(sceneSchema),
+  scenes: z.array(storySceneSchema),
   musicMood: z.string(),
   estimatedDurationSeconds: z.number(),
-  reviewChecklist: z.array(
-    z.object({ check: z.enum(REVIEW_CHECKS), status: z.enum(["pass", "concern"]), note: z.string() }),
-  ),
+  reviewChecklist: reviewChecklistSchema,
 });
 
-export type StoryContent = z.infer<typeof storyContentSchema>;
+// Stories written in the manual editor also keep their act structure and exact shot timing. These
+// fields are optional and never sent to GPT, so generated stories and older rows parse unchanged;
+// everything downstream (production import, QC) only reads the flat scene list.
+const savedSceneSchema = storySceneSchema.extend({
+  /** 1-based index into `acts`. */
+  act: z.number().optional(),
+  /** Where the shot starts on the story timeline; the end is start + durationSeconds. */
+  startSeconds: z.number().optional(),
+});
+
+export const savedStoryContentSchema = storyContentSchema.extend({
+  scenes: z.array(savedSceneSchema),
+  acts: z.array(z.object({ number: z.number(), title: z.string() })).optional(),
+  /** Global style block put in front of every scene's visual prompt. */
+  styleBlock: z.string().optional(),
+});
+
+export type GeneratedStoryContent = z.infer<typeof storyContentSchema>;
+export type StoryContent = z.infer<typeof savedStoryContentSchema>;
 export type StoryScene = StoryContent["scenes"][number];
 
 // Edits are posted as JSON; cap the size so a runaway payload can't bloat the revision table.
@@ -205,7 +230,11 @@ export function parseStoryContentJson(json: string) {
   } catch {
     return { success: false as const, message: "Could not read the edited story" };
   }
-  const parsed = storyContentSchema.safeParse(value);
+  return validateStoryContent(value);
+}
+
+export function validateStoryContent(value: unknown) {
+  const parsed = savedStoryContentSchema.safeParse(value);
   if (!parsed.success) {
     const issue = parsed.error.issues[0];
     return {

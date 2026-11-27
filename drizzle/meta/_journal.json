@@ -141,6 +141,13 @@
       "when": 1795422595939,
       "tag": "0019_replicate_wan_i2v",
       "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1795690327743,
+      "tag": "0020_manual_stories",
+      "breakpoints": true
     }
   ]
 }

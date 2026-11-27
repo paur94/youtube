@@ -182,7 +182,7 @@ export function ApprovalPanel({
   }
 
   if (!hasContent) {
-    return <p className="text-sm text-muted-foreground">Generate the story first, then review and approve it here.</p>;
+    return <p className="text-sm text-muted-foreground">Generate or write the story first, then review and approve it here.</p>;
   }
 
   return (

@@ -8,6 +8,7 @@ import { PageHeader } from "@/components/page-header";
 import { DeleteStoryButton } from "@/components/stories/story-actions";
 import { StoryStatusBadge } from "@/components/stories/story-status-badge";
 import { UsageStats } from "@/components/stories/usage-summary";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -126,7 +127,10 @@ async function StoriesData() {
                     {formatDuration(story.targetDurationSeconds)}
                   </TableCell>
                   <TableCell>
-                    <StoryStatusBadge status={story.status} />
+                    <div className="flex flex-wrap gap-1">
+                      <StoryStatusBadge status={story.status} />
+                      {story.source === "manual" && <Badge variant="outline">Manual</Badge>}
+                    </div>
                   </TableCell>
                   <TableCell className="hidden text-muted-foreground lg:table-cell">
                     {dateFormat.format(story.updatedAt)}

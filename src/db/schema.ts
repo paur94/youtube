@@ -41,7 +41,8 @@ import type { SceneOverlay } from "../lib/overlays";
 import type { AudioLevels, MediaProbe } from "../lib/short-video";
 import type { PlanContinuity, SceneContinuity } from "../lib/story-qc";
 import { type CaptionCue, SHORT_STATUSES, type ShortAnalysis, type ShortPart, type TrafficSource, type VideoSettings } from "../lib/shorts";
-import { REVISION_SOURCES, STORY_STATUSES, type StoryContent, type StoryScene } from "../lib/stories";
+import type { ManualStoryDraft } from "../lib/manual-story";
+import { REVISION_SOURCES, STORY_SOURCES, STORY_STATUSES, type StoryContent, type StoryScene } from "../lib/stories";
 import { TIKTOK_POST_STATES } from "../lib/tiktok";
 
 export const ideaStatus = pgEnum("idea_status", IDEA_STATUSES);
@@ -87,6 +88,7 @@ export type NewIdea = typeof ideas.$inferInsert;
 
 export const storyStatus = pgEnum("story_status", STORY_STATUSES);
 export const revisionSource = pgEnum("revision_source", REVISION_SOURCES);
+export const storySource = pgEnum("story_source", STORY_SOURCES);
 
 export const stories = pgTable(
   "stories",
@@ -107,6 +109,10 @@ export const stories = pgTable(
     status: storyStatus().notNull().default("draft"),
     // Latest revision's content, denormalised so pages don't need to join the history.
     content: jsonb().$type<StoryContent>(),
+    // Who wrote the current content; null until there is any.
+    source: storySource(),
+    // Autosaved state of the manual story editor, cleared when the story is saved.
+    manualDraft: jsonb().$type<ManualStoryDraft>(),
     approvedAt: timestamp({ withTimezone: true }),
     createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp({ withTimezone: true })

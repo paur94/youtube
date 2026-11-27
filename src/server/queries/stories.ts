@@ -16,6 +16,7 @@ export async function listStories() {
       targetDurationSeconds: stories.targetDurationSeconds,
       language: stories.language,
       status: stories.status,
+      source: stories.source,
       updatedAt: stories.updatedAt,
       ideaId: stories.ideaId,
       ideaTitle: ideas.title,

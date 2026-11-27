@@ -29,6 +29,7 @@ import {
   sumSceneDurations,
   type StoryContent,
   type StoryScene,
+  type StorySource,
 } from "@/lib/stories";
 import { cn } from "@/lib/utils";
 import type { CharacterOption } from "@/server/queries/production";
@@ -41,6 +42,8 @@ type Props = {
   targetDurationSeconds: number;
   /** Library characters: their descriptions live in the library, and scenes pick one of their looks. */
   library: CharacterOption[];
+  /** Who wrote the story; the review checklist reads differently for a hand-written one. */
+  source?: StorySource | null;
   disabled?: boolean;
 };
 
@@ -50,7 +53,7 @@ const DEFAULT_LOOK_VALUE = "__default__";
 
 const nameKey = (name: string) => name.trim().toLowerCase().replace(/\s+/g, " ");
 
-export function StoryEditor({ value, onChange, version, targetDurationSeconds, library, disabled }: Props) {
+export function StoryEditor({ value, onChange, version, targetDurationSeconds, library, source, disabled }: Props) {
   const id = useId();
   const libraryByName = new Map(library.map((c) => [nameKey(c.name), c]));
   // Scene cards have blur-committed fields, so they remount when scenes shift position.
@@ -296,7 +299,7 @@ export function StoryEditor({ value, onChange, version, targetDurationSeconds, l
         </Button>
       </section>
 
-      <ReviewChecklist checklist={value.reviewChecklist} />
+      <ReviewChecklist checklist={value.reviewChecklist} manual={source === "manual"} />
     </fieldset>
   );
 }
@@ -463,7 +466,7 @@ function SceneCard({
   );
 }
 
-function ReviewChecklist({ checklist }: { checklist: StoryContent["reviewChecklist"] }) {
+function ReviewChecklist({ checklist, manual }: { checklist: StoryContent["reviewChecklist"]; manual: boolean }) {
   const byCheck = new Map(checklist.map((item) => [item.check, item]));
   const concerns = checklist.filter((item) => item.status === "concern").length;
 
@@ -472,8 +475,9 @@ function ReviewChecklist({ checklist }: { checklist: StoryContent["reviewCheckli
       <CardHeader>
         <CardTitle>Age-appropriateness and originality review</CardTitle>
         <CardDescription>
-          The model&apos;s self-review of this draft. It is advisory only: read the full story yourself
-          before approving.{" "}
+          {manual
+            ? "Your own review from the manual editor (or GPT's, if you asked it to fill gaps). Edit it with “Edit story”."
+            : "The model’s self-review of this draft. It is advisory only: read the full story yourself before approving."}{" "}
           {concerns > 0 && (
             <span className="font-medium text-amber-300">
               {concerns} {concerns === 1 ? "concern" : "concerns"} flagged.
@@ -501,7 +505,7 @@ function ReviewChecklist({ checklist }: { checklist: StoryContent["reviewCheckli
                 )}
                 <div className="min-w-0">
                   <p className="font-medium">{REVIEW_CHECK_LABELS[check]}</p>
-                  <p className="text-xs text-muted-foreground">{item ? item.note : "Not reported by the model — check manually."}</p>
+                  <p className="text-xs text-muted-foreground">{item ? item.note : manual ? "Not checked yet — check manually." : "Not reported by the model — check manually."}</p>
                 </div>
               </li>
             );

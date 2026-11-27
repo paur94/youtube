@@ -1,4 +1,4 @@
-import { ArrowLeftIcon, ClapperboardIcon } from "lucide-react";
+import { ArrowLeftIcon, ClapperboardIcon, PencilIcon } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -16,11 +16,13 @@ import {
 import { StoryStatusBadge } from "@/components/stories/story-status-badge";
 import { StoryWorkspace } from "@/components/stories/story-workspace";
 import { GenerationLog, UsageStats } from "@/components/stories/usage-summary";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { summarizeUsage } from "@/lib/ai-usage";
 import { AGE_GROUP_LABELS } from "@/lib/ideas";
+import { parseBriefCharacters } from "@/lib/manual-story";
 import { MODULES } from "@/lib/navigation";
 import { formatDuration } from "@/lib/stories";
 import { getOpenAIConfig } from "@/server/ai/openai";
@@ -103,10 +105,18 @@ async function StoryData({ params }: Pick<PageProps<"/stories/[id]">, "params">)
     <>
       <PageHeader
         title={story.content?.title ?? story.title}
-        description={story.content ? `Working title: ${story.title}` : "Brief ready. Generate the story below."}
+        description={
+          story.content ? `Working title: ${story.title}` : "Brief ready. Generate the story or write it yourself below."
+        }
         icon={MODULES.stories.icon}
       >
         <StoryStatusBadge status={story.status} />
+        {story.source === "manual" && (
+          <Badge variant="outline" title="Written by hand in the manual story editor">
+            <PencilIcon />
+            Manual
+          </Badge>
+        )}
         {planId && (
           <Button asChild variant="outline">
             <Link href={`/production/${planId}`}>
@@ -128,6 +138,13 @@ async function StoryData({ params }: Pick<PageProps<"/stories/[id]">, "params">)
             targetDurationSeconds={story.targetDurationSeconds}
             writer={{ configured: writer.configured, model: writer.model }}
             library={library}
+            source={story.source}
+            manualDraft={story.manualDraft}
+            brief={{
+              title: story.title,
+              learningObjective: story.learningObjective,
+              characters: parseBriefCharacters(story.characters).map((c) => c.name),
+            }}
           />
         </div>
 

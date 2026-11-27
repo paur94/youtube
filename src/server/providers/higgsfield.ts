@@ -59,7 +59,10 @@ export function describeHiggsfieldError(status: number | null, detail?: string) 
     case 401:
       return "Higgsfield rejected the API key. Check HF_API_KEY_ID and HF_API_KEY_SECRET.";
     case 403:
-      return "Your Higgsfield API balance is too low. Add funds in the Higgsfield console, then retry.";
+      if (detail === "model_unavailable") {
+        return "Higgsfield says this model is unavailable for your API account (model_unavailable). This is not a balance problem. Choose another model, or ask Higgsfield to enable it.";
+      }
+      return`Higgsfield refused the request (HTTP 403)${suffix}. This usually means the API balance for this key's account is too low. API credits are separate from a web subscription.`;
     case 404:
       return `Higgsfield could not find this request or model for your account${suffix}.`;
     case 409:

@@ -132,6 +132,7 @@ describe("configuration", () => {
 
   it("maps documented status codes to guidance", () => {
     expect(describeHiggsfieldError(403)).toMatch(/balance/);
+    expect(describeHiggsfieldError(403, "model_unavailable")).toMatch(/unavailable for your API account/);
     expect(describeHiggsfieldError(null)).toMatch(/reach/);
     expect(describeHiggsfieldError(422, "bad duration")).toMatch(/bad duration/);
   });

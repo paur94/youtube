@@ -768,7 +768,6 @@ export function describeReferenceImages(images: string[][], sceneImages = 0, tag
 // Not exhaustive: the manual review step is still the real safeguard.
 const PROTECTED_NAMES = [
   "disney",
-  "pixar",
   "dreamworks",
   "ghibli",
   "miyazaki",

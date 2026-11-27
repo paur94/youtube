@@ -3,6 +3,7 @@
 import {
   KeyRoundIcon,
   Loader2Icon,
+  PencilIcon,
   RefreshCwIcon,
   SaveIcon,
   SparklesIcon,
@@ -13,11 +14,23 @@ import {
 import { useEffect, useMemo, useState, useTransition } from "react";
 import { toast } from "sonner";
 
+import { ManualStoryEditor } from "@/components/stories/manual-story-editor";
 import { StoryEditor } from "@/components/stories/story-editor";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Textarea } from "@/components/ui/textarea";
-import type { StoryContent } from "@/lib/stories";
+import { contentToManual, emptyManualStory, type ManualStory, type ManualStoryDraft } from "@/lib/manual-story";
+import { formatDuration, type StoryContent, type StorySource } from "@/lib/stories";
 import type { CharacterOption } from "@/server/queries/production";
 import { generateStory, saveStoryEdits } from "@/server/actions/stories";
 
@@ -30,12 +43,28 @@ type Props = {
   writer: { configured: boolean; model: string };
   /** Library characters; their looks can be picked per scene. */
   library: CharacterOption[];
+  /** Who wrote the current content (null before there is any). */
+  source: StorySource | null;
+  /** The manual editor's autosaved draft. */
+  manualDraft: ManualStoryDraft | null;
+  /** Brief fields the manual editor starts from; characters are the names listed in the brief. */
+  brief: { title: string; learningObjective: string; characters: string[] };
 };
 
 const NETWORK_ERROR =
   "Lost contact with the server. If a revision appears in the history, the request still finished.";
 
-export function StoryWorkspace({ storyId, content, latestRevision, targetDurationSeconds, writer, library }: Props) {
+export function StoryWorkspace({
+  storyId,
+  content,
+  latestRevision,
+  targetDurationSeconds,
+  writer,
+  library,
+  source,
+  manualDraft,
+  brief,
+}: Props) {
   const [draft, setDraft] = useState(content);
   const [version, setVersion] = useState(0);
   // Reset the editor whenever the server has a new revision; adjusting state during render
@@ -46,6 +75,14 @@ export function StoryWorkspace({ storyId, content, latestRevision, targetDuratio
     setDraft(content);
     setVersion((v) => v + 1);
   }
+
+  // The manual editor: what it starts from, and the draft it left behind (the server prop is only
+  // refreshed on a full reload, since autosave doesn't revalidate).
+  const [manual, setManual] = useState<{ key: number; initial: ManualStory } | null>(null);
+  const [localDraft, setLocalDraft] = useState<ManualStoryDraft | null | undefined>(undefined);
+  const manualDraftNow = localDraft === undefined ? manualDraft : localDraft;
+  // Asking before GPT replaces a hand-written story; holds whether it was "revise with notes".
+  const [confirmGenerate, setConfirmGenerate] = useState<boolean | null>(null);
 
   const [notes, setNotes] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -63,6 +100,18 @@ export function StoryWorkspace({ storyId, content, latestRevision, targetDuratio
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
   }, [dirty, generating]);
+
+  function openManual() {
+    setManual((m) => ({
+      key: (m?.key ?? 0) + 1,
+      initial: content ? contentToManual(content) : emptyManualStory(brief),
+    }));
+  }
+
+  function requestGenerate(revise: boolean) {
+    if (source === "manual" && content) setConfirmGenerate(revise);
+    else generate(revise);
+  }
 
   function generate(revise: boolean) {
     setError(null);
@@ -102,6 +151,28 @@ export function StoryWorkspace({ storyId, content, latestRevision, targetDuratio
 
   const busy = generating || saving;
 
+  if (manual) {
+    return (
+      <ManualStoryEditor
+        key={manual.key}
+        storyId={storyId}
+        initial={manual.initial}
+        draft={manualDraftNow}
+        targetDurationSeconds={targetDurationSeconds}
+        briefCharacters={brief.characters}
+        writerConfigured={writer.configured}
+        onClose={(left) => {
+          setLocalDraft(left);
+          setManual(null);
+        }}
+      />
+    );
+  }
+
+  const draftNote = manualDraftNow?.savedAt
+    ? `Manual draft autosaved ${dateTimeFormat.format(new Date(manualDraftNow.savedAt))}`
+    : null;
+
   return (
     <div className="grid min-w-0 gap-6">
       {!writer.configured && <NotConfiguredCard />}
@@ -130,19 +201,49 @@ export function StoryWorkspace({ storyId, content, latestRevision, targetDuratio
               </div>
               <p className="font-medium">No story yet</p>
               <p className="max-w-md text-sm text-muted-foreground">
-                GPT will write the premise, story arc, narration, a scene-by-scene storyboard with
-                visual prompts, sound and music cues, and a review checklist from this brief. It
-                usually takes one to three minutes.
+                Let GPT write the premise, story arc, narration, a scene-by-scene storyboard with
+                visual prompts, sound and music cues, and a review checklist from this brief (one to
+                three minutes), or add your own: paste a storyboard or fill in acts and shots by hand.
               </p>
-              <Button onClick={() => generate(false)} disabled={!writer.configured || busy}>
-                <WandSparklesIcon />
-                Generate story
-              </Button>
+              <div className="flex flex-wrap justify-center gap-2">
+                <Button onClick={() => generate(false)} disabled={!writer.configured || busy}>
+                  <WandSparklesIcon />
+                  Generate story
+                </Button>
+                <Button variant="outline" onClick={openManual} disabled={busy}>
+                  <PencilIcon />
+                  {manualDraftNow ? "Continue manual draft" : "Add story manually"}
+                </Button>
+              </div>
+              {draftNote && <p className="text-xs text-muted-foreground">{draftNote}</p>}
             </CardContent>
           </Card>
         )
       ) : (
         <>
+          <Card>
+            <CardContent className="flex flex-wrap items-center justify-between gap-3">
+              <div className="min-w-0">
+                <p className="font-medium">{source === "manual" ? "Written by hand" : "Written by GPT"}</p>
+                <p className="text-sm text-muted-foreground">
+                  {draft.acts?.length ? `${draft.acts.length} ${draft.acts.length === 1 ? "act" : "acts"} · ` : ""}
+                  {draft.scenes.length} {draft.scenes.length === 1 ? "scene" : "scenes"} ·{" "}
+                  {formatDuration(draft.estimatedDurationSeconds)}
+                  {draftNote && ` · ${draftNote.toLowerCase()}`}
+                </p>
+              </div>
+              <Button
+                variant="outline"
+                onClick={openManual}
+                disabled={busy || dirty}
+                title={dirty ? "Save or discard your edits first" : undefined}
+              >
+                <PencilIcon />
+                {draftNote ? "Continue editing" : "Edit story"}
+              </Button>
+            </CardContent>
+          </Card>
+
           <Card>
             <CardHeader>
               <CardTitle>Revise with GPT</CardTitle>
@@ -163,15 +264,15 @@ export function StoryWorkspace({ storyId, content, latestRevision, targetDuratio
               />
               <div className="flex flex-wrap items-center gap-2">
                 <Button
-                  onClick={() => generate(true)}
+                  onClick={() => requestGenerate(true)}
                   disabled={!writer.configured || busy || dirty || !notes.trim()}
                 >
                   <WandSparklesIcon />
                   Revise with notes
                 </Button>
-                <Button variant="outline" onClick={() => generate(false)} disabled={!writer.configured || busy || dirty}>
-                  <RefreshCwIcon />
-                  Write a new version
+                <Button variant="outline" onClick={() => requestGenerate(false)} disabled={!writer.configured || busy || dirty}>
+                  {source === "manual" ? <WandSparklesIcon /> : <RefreshCwIcon />}
+                  {source === "manual" ? "Generate story" : "Write a new version"}
                 </Button>
                 {dirty && (
                   <span className="text-xs text-muted-foreground">Save or discard your edits first.</span>
@@ -186,6 +287,7 @@ export function StoryWorkspace({ storyId, content, latestRevision, targetDuratio
             version={version}
             targetDurationSeconds={targetDurationSeconds}
             library={library}
+            source={source}
             disabled={busy}
           />
 
@@ -209,9 +311,37 @@ export function StoryWorkspace({ storyId, content, latestRevision, targetDuratio
           )}
         </>
       )}
+
+      <AlertDialog open={confirmGenerate !== null} onOpenChange={(open) => !open && setConfirmGenerate(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Replace your manual story?</AlertDialogTitle>
+            <AlertDialogDescription>
+              This will replace your manual story. GPT writes a new version
+              {confirmGenerate ? " from your notes" : " from the brief"}; the hand-written version stays in the
+              revision history and can be restored.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Keep my story</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => {
+                const revise = confirmGenerate ?? false;
+                setConfirmGenerate(null);
+                generate(revise);
+              }}
+            >
+              <WandSparklesIcon />
+              {confirmGenerate ? "Revise with GPT" : "Generate story"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }
+
+const dateTimeFormat = new Intl.DateTimeFormat("en", { dateStyle: "medium", timeStyle: "short" });
 
 function GeneratingCard({ model, revising }: { model: string; revising: boolean }) {
   const [seconds, setSeconds] = useState(0);
