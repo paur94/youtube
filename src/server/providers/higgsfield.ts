@@ -206,19 +206,39 @@ export function createHiggsfieldClient(options: HiggsfieldClientOptions) {
       if (!target.success) throw new HiggsfieldError("Higgsfield returned an unexpected upload response.", null, false);
 
       // The presigned storage URL must not receive the API credentials.
-      let put: Response;
-      try {
-        put = await fetchImpl(target.data.upload_url, {
-          method: "PUT",
-          headers: { "Content-Type": contentType, ...target.data.upload_headers },
-          body: bytes as BodyInit,
-          signal: AbortSignal.timeout(120_000),
-        });
-      } catch {
-        throw new HiggsfieldError("Uploading the start image to Higgsfield failed. Retry.", null, true);
+      // A PUT of the same bytes to the same key is idempotent, so network errors and 5xx are retried.
+      for (let attempt = 1; ; attempt++) {
+        let put: Response | null = null;
+        let cause = "";
+        try {
+          put = await fetchImpl(target.data.upload_url, {
+            method: "PUT",
+            headers: { "Content-Type": contentType, ...target.data.upload_headers },
+            body: bytes as BodyInit,
+            signal: AbortSignal.timeout(120_000),
+          });
+        } catch (error) {
+          const err = error as Error & { cause?: { code?: string; message?: string } };
+          cause = err.cause?.code ?? err.cause?.message ?? err.name ?? "";
+        }
+        if (put?.ok) return target.data.public_url;
+        if ((!put || isRetryable(put.status)) && attempt < maxAttempts) {
+          await sleep(backoff(attempt));
+          continue;
+        }
+        if (!put) {
+          throw new HiggsfieldError(
+            `Uploading the start image to Higgsfield failed${cause ? ` (${cause})` : ""}. Retry.`,
+            null,
+            true,
+          );
+        }
+        throw new HiggsfieldError(
+          `Uploading the start image failed (HTTP ${put.status}).`,
+          put.status,
+          isRetryable(put.status),
+        );
       }
-      if (!put.ok) throw new HiggsfieldError(`Uploading the start image failed (HTTP ${put.status}).`, put.status, true);
-      return target.data.public_url;
     },
   };
 }

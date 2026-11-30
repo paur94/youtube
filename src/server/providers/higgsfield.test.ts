@@ -113,6 +113,41 @@ describe("Higgsfield client", () => {
     expect(call(1).headers).toEqual({ "Content-Type": "image/png", "x-amz-tagging": "t=1" });
   });
 
+  it("retries the presigned PUT after a network error or 5xx", async () => {
+    const target = {
+      public_url: "https://files.higgsfield.ai/a.png",
+      upload_url: "https://storage.example.com/a.png?sig=1",
+    };
+    const { client, fetch } = setup(
+      json(target),
+      new TypeError("fetch failed"),
+      new Response(null, { status: 503 }),
+      new Response(null, { status: 200 }),
+    );
+    expect(await client.uploadFile(new Uint8Array([1]), "image/png")).toBe(target.public_url);
+    expect(fetch).toHaveBeenCalledTimes(4);
+  });
+
+  it("reports the network cause when every PUT attempt fails", async () => {
+    const failure = () => Object.assign(new TypeError("fetch failed"), { cause: { code: "ECONNRESET" } });
+    const { client } = setup(
+      json({ public_url: "https://files.higgsfield.ai/a.png", upload_url: "https://storage.example.com/a" }),
+      failure(),
+      failure(),
+      failure(),
+    );
+    await expect(client.uploadFile(new Uint8Array([1]), "image/png")).rejects.toThrow(/ECONNRESET/);
+  });
+
+  it("does not retry a 403 from storage", async () => {
+    const { client, fetch } = setup(
+      json({ public_url: "https://files.higgsfield.ai/a.png", upload_url: "https://storage.example.com/a" }),
+      new Response(null, { status: 403 }),
+    );
+    await expect(client.uploadFile(new Uint8Array([1]), "image/png")).rejects.toMatchObject({ status: 403, retryable: false });
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
   it("cancels without retrying", async () => {
     const { client, fetch } = setup(json({ detail: "already started" }, 400));
     await expect(client.cancel("r1")).rejects.toMatchObject({ status: 400 });

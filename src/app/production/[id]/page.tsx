@@ -35,6 +35,7 @@ import { formatDuration } from "@/lib/stories";
 import { getClaudeConfig } from "@/server/ai/claude";
 import { getOpenAIConfig } from "@/server/ai/openai";
 import { getHiggsfieldConfig } from "@/server/providers/higgsfield";
+import { getKieConfig } from "@/server/providers/kie";
 import { getReplicateConfig } from "@/server/providers/replicate";
 import { getPlanQcOverview } from "@/server/qc/service";
 import { getPlan } from "@/server/queries/production";
@@ -135,7 +136,7 @@ async function PlanData({ params }: Pick<PageProps<"/production/[id]">, "params"
             <CardContent className="grid gap-3">
               <ProgressBar progress={progress} />
               <ProgressLegend progress={progress} />
-              <JobPoller planId={plan.id} active={higgsfield.configured || getReplicateConfig().configured ? activeApiJobs : 0} />
+              <JobPoller planId={plan.id} active={higgsfield.configured || getReplicateConfig().configured || getKieConfig().configured ? activeApiJobs : 0} />
             </CardContent>
           </Card>
 

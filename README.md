@@ -189,7 +189,6 @@ Models (`src/lib/higgsfield.ts`), with only documented body fields:
   (`/higgsfield-ai/soul/v2/standard`, prompt only).
 - Video: Wan 3.0 image-to-video, character-references-to-video and text-to-video
   (`/alibaba/wan-3.0/...`, 2–30 s, 720p with native sound), plus Wan 3.0 on Replicate.
-  MAGI-2 image-to-video (`/sand/magi-2/image-to-video`, 4–30 s, 1080p with native sound, $0.08/s).
 - GPT Image isn't available: Higgsfield's API catalog has no GPT Image endpoint. It's only mentioned
   as the renderer behind Ads Studio. Use it in the Higgsfield web app and import the result.
 
@@ -246,6 +245,19 @@ localhost, so it polls instead. There's also no account balance or billing looku
 3. Restart `npm run dev`. The Production Studio and Settings show the API as configured.
 
 The keys are read only in `src/server/providers/higgsfield.ts`, which imports `server-only`.
+
+### kie.ai integration (Kling 4.0 Flash)
+
+With `KIE_API_KEY` in `.env.local`, the video picker also lists Kling 4.0 Flash start-frame-to-video served by
+kie.ai's Market API (`src/server/providers/kie.ts`, built only on <https://docs.kie.ai>): `POST /api/v1/jobs/createTask`
+with model `kling-4.0/flash-keyframe-to-video`, then `GET /api/v1/jobs/recordInfo` until the task succeeds or fails.
+The body is `first_frame_url`, `prompt`, `duration` (integer, 3–20 s) and `resolution: "720p"`. Flash takes no
+end frame or middle keyframes, so only the start image is sent. `aspect_ratio` is ignored when a first frame is
+given (the clip follows the image), so it isn't sent. There's no negative prompt, no audio switch, and no cancel
+endpoint. kie.ai's docs don't say whether the output has sound, so like Kling 4.0 it's treated as voiced (the
+prompt carries the dialogue). kie.ai documents no upload API, so local start images are hosted through Higgsfield's
+presigned upload, which means the Higgsfield keys must be set too. The estimate uses kie.ai's published $0.085/s,
+and results are downloaded right away (kie.ai deletes them after 14 days).
 
 ### Replicate integration (Wan 3.0 and Kling 4.0)
 

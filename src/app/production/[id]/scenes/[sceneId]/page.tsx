@@ -29,6 +29,7 @@ import { getOpenAIConfig } from "@/server/ai/openai";
 import { loadClipMusic } from "@/server/production/service";
 import { getHedraConfig } from "@/server/providers/hedra";
 import { getHiggsfieldConfig } from "@/server/providers/higgsfield";
+import { getKieConfig } from "@/server/providers/kie";
 import { getReplicateConfig } from "@/server/providers/replicate";
 import { loadKidsGate } from "@/server/qc/gate";
 import { generationBlockers, getReferenceCandidates, loadSceneQc } from "@/server/qc/service";
@@ -248,6 +249,7 @@ async function SceneData({ params }: Pick<Props, "params">) {
                 frameCandidates={referenceCandidates}
                 apiConfigured={higgsfield.configured}
                 replicateConfigured={getReplicateConfig().configured}
+                kieConfigured={getKieConfig().configured}
                 hedraConfigured={getHedraConfig().configured}
                 prompt={prompt}
                 videoPrompts={videoPrompts}

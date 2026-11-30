@@ -1,4 +1,5 @@
 import type { AspectRatio, AssetKind } from "./production";
+import type { KIE_PROVIDER } from "./kie";
 import type { REPLICATE_PROVIDER } from "./replicate";
 
 // Only endpoints and parameters published in Higgsfield's API docs and OpenAPI spec
@@ -36,9 +37,12 @@ export type HiggsfieldModel = {
   fixedBody?: Record<string, unknown>;
   /** Always generates its own soundtrack; the API has no switch for it. */
   nativeAudio?: boolean;
-  /** Served by Replicate instead of Higgsfield; path is then under https://api.replicate.com/v1. */
-  provider?: typeof REPLICATE_PROVIDER;
-  /** Replicate price per second of output at the fixed resolution, for the cost estimate. */
+  /**
+   * Served by Replicate (path under https://api.replicate.com/v1) or kie.ai (path is the kie.ai model string)
+   * instead of Higgsfield.
+   */
+  provider?: typeof REPLICATE_PROVIDER | typeof KIE_PROVIDER;
+  /** Replicate or kie.ai price per second of output at the fixed resolution, for the cost estimate. */
   usdPerSecond?: number;
 };
 
@@ -49,13 +53,12 @@ const GROK_ASPECT_RATIOS = ["1:1", "1:2", "2:1", "3:2", "2:3", "4:3", "3:4", "16
 const WAN_ASPECT_RATIOS = ["16:9", "4:3", "1:1", "3:4", "9:16"];
 const WAN_BODY = { resolution: "720p", generate_audio: true };
 
-// MAGI-2 by Sand AI (https://open.higgsfield.ai/models/sand/magi-2/image-to-video, schema checked 25 November
-// 2026; it is not in docs.higgsfield.ai yet). $0.08 per second, 1080p only, 4-30s, sound included in the price.
-// The schema rejects unknown fields and has no negative prompt. One generation runs at a time per account
-// across all MAGI-2 modes; further requests wait in the queue. It also takes an optional end_image_url, which
-// is not sent: the scene keyframes are built around Kling's rules.
-const MAGI_ASPECT_RATIOS = ["21:9", "16:9", "4:3", "1:1", "3:4", "9:16"];
-const MAGI_BODY = { resolution: "1080p", generate_audio: true };
+// Kling 4.0 Flash on kie.ai (https://docs.kie.ai/market/kling/v4-flash-keyframe-to-video, schema checked
+// 29 November 2026): first frame (first_frame_url) to video, 720p only, integer duration 3-20s, $0.085 per second
+// (17 credits). No negative prompt, no end frame or middle keyframes (sending them is rejected), and aspect_ratio
+// is ignored when a first frame is given (the clip follows the image), so it is not sent. The schema has no audio
+// switch and the docs don't say whether the output has sound; it is treated as voiced like Kling 4.0 (unverified).
+const KIE_KLING_FLASH_BODY = { resolution: "720p" };
 
 // Wan 3.0 on Replicate (https://replicate.com/alibaba/wan-3): one model for text and image to video,
 // $0.10/s at 720p. It always generates sound (checked on an example output: AAC track, no switch in the
@@ -148,15 +151,18 @@ export const HIGGSFIELD_MODELS: readonly HiggsfieldModel[] = [
     fixedBody: WAN_BODY,
   },
   {
-    id: "magi-2-i2v",
-    label: "MAGI-2 (image to video, 1080p, sound, ~$0.80 per 10s)",
-    path: "/sand/magi-2/image-to-video",
+    id: "kie-kling-4-flash-i2v",
+    label: "Kling 4.0 Flash via kie.ai (start frame to video, 720p, ~$0.85 per 10s)",
+    path: "kling-4.0/flash-keyframe-to-video",
     output: "video",
     input: "image",
-    durationRange: [4, 30],
-    aspectRatios: MAGI_ASPECT_RATIOS,
+    imageField: "first_frame_url",
+    durationRange: [3, 20],
     supportsNegativePrompt: false,
-    fixedBody: MAGI_BODY,
+    fixedBody: KIE_KLING_FLASH_BODY,
+    provider: "kie",
+    usdPerSecond: 0.085,
+    nativeAudio: true,
   },
   {
     id: "replicate-wan-3-i2v",

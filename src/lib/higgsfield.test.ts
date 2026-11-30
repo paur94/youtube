@@ -13,7 +13,10 @@ function model(id: string) {
 describe("Higgsfield model registry", () => {
   it("has unique ids and documented paths", () => {
     expect(new Set(HIGGSFIELD_MODELS.map((m) => m.id)).size).toBe(HIGGSFIELD_MODELS.length);
-    for (const m of HIGGSFIELD_MODELS) expect(m.path).toMatch(/^\/[a-z0-9.-]+(\/[a-z0-9.-]+)+$/);
+    for (const m of HIGGSFIELD_MODELS) {
+      // kie.ai paths are its model strings ("owner/mode"); the others are URL paths.
+      expect(m.path).toMatch(m.provider === "kie" ? /^[a-z0-9.-]+(\/[a-z0-9.-]+)+$/ : /^\/[a-z0-9.-]+(\/[a-z0-9.-]+)+$/);
+    }
   });
 });
 
@@ -65,18 +68,25 @@ describe("buildRequestBody", () => {
     expect(buildRequestBody(model("wan-3.0-t2v"), { ...params, durationSeconds: 1 }).duration).toBe(2);
   });
 
-  it("sends MAGI-2 image to video only its schema fields", () => {
-    const magi = model("magi-2-i2v");
-    expect(buildRequestBody(magi, { ...params, aspectRatio: "9:16", durationSeconds: 2, imageUrl: "https://x/start.png" })).toEqual({
+  it("sends Kling 4.0 Flash on kie.ai only its schema fields", () => {
+    const flash = model("kie-kling-4-flash-i2v");
+    expect(buildRequestBody(flash, { ...params, aspectRatio: "9:16", durationSeconds: 2, imageUrl: "https://x/start.png" })).toEqual({
       prompt: "A duckling",
-      resolution: "1080p",
-      generate_audio: true,
-      image_url: "https://x/start.png",
-      aspect_ratio: "9:16",
-      duration: 4,
+      resolution: "720p",
+      first_frame_url: "https://x/start.png",
+      duration: 3,
     });
-    expect(generatesAudio(magi)).toBe(true);
-    expect(() => buildRequestBody(magi, params)).toThrow(/start image/);
+    expect(
+      buildRequestBody(flash, {
+        ...params,
+        durationSeconds: 45,
+        imageUrl: "https://x/s.png",
+        middleImageUrls: ["https://x/m.png"],
+        endImageUrl: "https://x/e.png",
+      }),
+    ).toEqual({ prompt: "A duckling", resolution: "720p", first_frame_url: "https://x/s.png", duration: 20 });
+    expect(generatesAudio(flash)).toBe(true);
+    expect(() => buildRequestBody(flash, params)).toThrow(/start image/);
   });
 
   it("requires a start image for image-to-video", () => {

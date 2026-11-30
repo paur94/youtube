@@ -20,6 +20,7 @@ import { getFfmpegVersion } from "@/server/media/ffmpeg";
 import { getMediaRoot } from "@/server/media/storage";
 import { getHedraConfig } from "@/server/providers/hedra";
 import { getHiggsfieldConfig } from "@/server/providers/higgsfield";
+import { getKieConfig } from "@/server/providers/kie";
 import { getReplicateConfig } from "@/server/providers/replicate";
 import { getTikTokConfig } from "@/server/providers/tiktok";
 import { getYouTubeConfig } from "@/server/providers/youtube";
@@ -163,6 +164,10 @@ async function ProductionStatus() {
       <Row
         label="Replicate API (Wan 3.0)"
         value={getReplicateConfig().configured ? "Configured" : "Not configured (set REPLICATE_API_TOKEN)"}
+      />
+      <Row
+        label="kie.ai API (Kling 4.0 Flash)"
+        value={getKieConfig().configured ? "Configured" : "Not configured (set KIE_API_KEY)"}
       />
       <Row
         label="Hedra API (Character 3)"

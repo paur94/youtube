@@ -49,6 +49,7 @@ import {
   readSceneFrames,
   type SceneFrames,
 } from "@/lib/kling";
+import { estimateKieCost, KIE_PROVIDER, kieToRemoteStatus } from "@/lib/kie";
 import { estimateReplicateCost, REPLICATE_PROVIDER, replicateToRemoteStatus } from "@/lib/replicate";
 import {
   ASPECT_RATIOS,
@@ -74,6 +75,7 @@ import { downloadMedia, MediaError, resolveMediaPath, saveInputFile } from "@/se
 import { advanceIdeaStatus } from "@/server/pipeline";
 import { getHedraClient, HEDRA_NOT_CONFIGURED_MESSAGE, HedraError } from "@/server/providers/hedra";
 import { getHiggsfieldClient, HiggsfieldError, NOT_CONFIGURED_MESSAGE } from "@/server/providers/higgsfield";
+import { getKieClient, KIE_NOT_CONFIGURED_MESSAGE, KieError, uploadForKie } from "@/server/providers/kie";
 import { getReplicateClient, REPLICATE_NOT_CONFIGURED_MESSAGE, ReplicateError } from "@/server/providers/replicate";
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
@@ -329,12 +331,13 @@ function isProviderError(error: unknown): error is Error {
   return (
     error instanceof HiggsfieldError ||
     error instanceof ReplicateError ||
+    error instanceof KieError ||
     error instanceof HedraError ||
     error instanceof MediaError
   );
 }
 
-/** The provider that serves a catalog model (Higgsfield, or Replicate for its Wan 3.0 entries). */
+/** The provider that serves a catalog model (Higgsfield, Replicate or kie.ai). */
 type ApiProvider = {
   label: string;
   uploadFile: (bytes: Uint8Array, contentType: string) => Promise<string>;
@@ -344,6 +347,18 @@ type ApiProvider = {
 };
 
 function getApiProvider(model: HiggsfieldModel): ApiProvider | null {
+  if (model.provider === KIE_PROVIDER) {
+    const kie = getKieClient();
+    return (
+      kie && {
+        label: "kie.ai",
+        uploadFile: uploadForKie,
+        estimate: async (body) => estimateKieCost(model, body),
+        // createTask is never retried after kie.ai accepted it, so the idempotency key isn't needed.
+        submit: async (body) => ({ requestId: await kie.createTask(model.path, body), running: false }),
+      }
+    );
+  }
   if (model.provider === REPLICATE_PROVIDER) {
     const replicate = getReplicateClient();
     return (
@@ -373,6 +388,7 @@ function getApiProvider(model: HiggsfieldModel): ApiProvider | null {
 }
 
 function notConfiguredMessage(provider: string | undefined) {
+  if (provider === KIE_PROVIDER) return KIE_NOT_CONFIGURED_MESSAGE;
   if (provider === REPLICATE_PROVIDER) return REPLICATE_NOT_CONFIGURED_MESSAGE;
   return provider === HEDRA_PROVIDER ? HEDRA_NOT_CONFIGURED_MESSAGE : NOT_CONFIGURED_MESSAGE;
 }
@@ -632,6 +648,7 @@ ${describeReferenceImages(usable.map((r) => r.names), sceneUrls.length, model.im
 }
 
 function providerLabel(provider: string) {
+  if (provider === KIE_PROVIDER) return "kie.ai";
   if (provider === REPLICATE_PROVIDER) return "Replicate";
   return provider === HEDRA_PROVIDER ? "Hedra" : "Higgsfield";
 }
@@ -829,6 +846,11 @@ function getStatusReader(provider: string) {
     const hedra = getHedraClient();
     return hedra && { get: async (id: string) => hedraToRemoteStatus(await hedra.getJob(id)), cancel: null };
   }
+  if (provider === KIE_PROVIDER) {
+    // kie.ai documents no cancel endpoint.
+    const kie = getKieClient();
+    return kie && { get: async (id: string) => kieToRemoteStatus(await kie.getTask(id)), cancel: null };
+  }
   if (provider === REPLICATE_PROVIDER) {
     const replicate = getReplicateClient();
     return (
@@ -933,7 +955,13 @@ export async function refreshApiJob(jobId: string): Promise<RefreshOutcome> {
         sceneId: job.sceneId,
         jobId: job.id,
         kind: file?.kind ?? output.kind,
-        source: isHedra ? "hedra_api" : job.provider === REPLICATE_PROVIDER ? "replicate_api" : "higgsfield_api",
+        source: isHedra
+          ? "hedra_api"
+          : job.provider === REPLICATE_PROVIDER
+            ? "replicate_api"
+            : job.provider === KIE_PROVIDER
+              ? "kie_api"
+              : "higgsfield_api",
         provider: label,
         model: job.model,
         filePath: file?.filePath ?? null,

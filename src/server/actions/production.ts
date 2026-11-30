@@ -23,6 +23,7 @@ import { DEFAULT_IMAGE_MODEL, DEFAULT_VIDEO_MODEL, getHiggsfieldModel } from "@/
 import { checkKlingImageCounts, KLING_MAX_MIDDLE_IMAGES, type SceneFrames } from "@/lib/kling";
 import { isVideoLocked } from "@/lib/long-video";
 import type { SceneOverlay } from "@/lib/overlays";
+import { KIE_PROVIDER } from "@/lib/kie";
 import { REPLICATE_PROVIDER } from "@/lib/replicate";
 import {
   ASPECT_RATIOS,
@@ -547,6 +548,7 @@ export async function cancelJob(jobId: string): Promise<ActionResult> {
     if (!job) return { ok: false, message: "Job not found" };
     if (job.mode === "api") {
       if (job.provider === HEDRA_PROVIDER) return { ok: false, message: "Hedra jobs can't be canceled from here" };
+      if (job.provider === KIE_PROVIDER) return { ok: false, message: "kie.ai has no cancel API, so this job can't be canceled from here" };
       if (job.status !== "queued" || !job.externalRequestId) {
         return { ok: false, message: "Only queued requests can be canceled" };
       }

@@ -14,6 +14,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { MODULES } from "@/lib/navigation";
 import { summarizeProgress } from "@/lib/production";
 import { getHiggsfieldConfig } from "@/server/providers/higgsfield";
+import { getKieConfig } from "@/server/providers/kie";
 import { getReplicateConfig } from "@/server/providers/replicate";
 import {
   getStoriesAwaitingApprovalCount,
@@ -162,6 +163,16 @@ async function ProductionData() {
                   <>
                     Optional: add <code className="rounded bg-muted px-1">REPLICATE_API_TOKEN</code> to run Wan 3.0
                     on your Replicate account.
+                  </>
+                )}
+              </p>
+              <p>
+                {getKieConfig().configured ? (
+                  "kie.ai connected · Kling 4.0 Flash video model available."
+                ) : (
+                  <>
+                    Optional: add <code className="rounded bg-muted px-1">KIE_API_KEY</code> to run Kling 4.0 Flash on your
+                    kie.ai account.
                   </>
                 )}
               </p>

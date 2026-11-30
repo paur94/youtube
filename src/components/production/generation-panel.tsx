@@ -45,6 +45,7 @@ export function GenerationPanel({
   defaults,
   apiConfigured,
   replicateConfigured,
+  kieConfigured,
   hedraConfigured,
   prompt,
   videoPrompts,
@@ -65,6 +66,8 @@ export function GenerationPanel({
   apiConfigured: boolean;
   /** Replicate serves the Wan 3.0 models marked provider "replicate". */
   replicateConfigured: boolean;
+  /** kie.ai serves Kling 4.0 Flash (provider "kie"). */
+  kieConfigured: boolean;
   hedraConfigured: boolean;
   /** Keyframe prompt: the visual prompt with the character descriptions and style. */
   prompt: string;
@@ -87,7 +90,10 @@ export function GenerationPanel({
   /** OpenAI is configured, so the AI frame review is required. */
   aiConfigured: boolean;
 }) {
-  const available = HIGGSFIELD_MODELS.filter((m) => (m.provider === "replicate" ? replicateConfigured : apiConfigured));
+  const available = HIGGSFIELD_MODELS.filter((m) =>
+    m.provider === "replicate" ? replicateConfigured : m.provider === "kie" ? kieConfigured : apiConfigured,
+  );
+  const connected = [apiConfigured && "Higgsfield", replicateConfigured && "Replicate", kieConfigured && "kie.ai"].filter(Boolean);
   // The plan default may belong to a provider that isn't configured; fall back to the first available model.
   const defaultFor = (k: AssetKind) => {
     const wanted = k === "image" ? defaults.imageModel : defaults.videoModel;
@@ -102,7 +108,7 @@ export function GenerationPanel({
   const id = useId();
 
   const model = getHiggsfieldModel(modelId);
-  const providerName = model?.provider === "replicate" ? "Replicate" : "Higgsfield";
+  const providerName = model?.provider === "replicate" ? "Replicate" : model?.provider === "kie" ? "kie.ai" : "Higgsfield";
   const needsStart = model?.input === "image";
   const startImage = startImages.find((s) => s.id === startAssetId);
   const activePrompt = kind === "video" ? (needsStart ? videoPrompts.fromImage : videoPrompts.fromText) : prompt;
@@ -133,9 +139,11 @@ export function GenerationPanel({
       <section className="grid gap-3 rounded-lg border border-primary/30 p-4">
         <header className="flex items-center gap-2">
           <BotIcon className="size-4 text-primary" />
-          <h3 className="font-medium">Automated: {apiConfigured && replicateConfigured ? "Higgsfield & Replicate APIs" : replicateConfigured ? "Replicate API" : "Higgsfield API"}</h3>
+          <h3 className="font-medium">
+            Automated: {connected.length > 1 ? `${connected.join(" & ")} APIs` : `${connected[0] ?? "Higgsfield"} API`}
+          </h3>
         </header>
-        {!apiConfigured && !replicateConfigured ? (
+        {connected.length === 0 ? (
           <div className="flex items-start gap-2 text-sm text-muted-foreground">
             <KeyRoundIcon className="mt-0.5 size-4 shrink-0 text-amber-400" />
             <p>
@@ -146,7 +154,8 @@ export function GenerationPanel({
               </a>{" "}
               to <code className="rounded bg-muted px-1">.env.local</code> and restart. API usage is billed
               separately from a Higgsfield web subscription. For Wan 3.0 on Replicate, add{" "}
-              <code className="rounded bg-muted px-1">REPLICATE_API_TOKEN</code> instead. Until then, use the manual
+              <code className="rounded bg-muted px-1">REPLICATE_API_TOKEN</code> instead, and for Kling 4.0 Flash on kie.ai,{" "}
+              <code className="rounded bg-muted px-1">KIE_API_KEY</code>. Until then, use the manual
               workflow below.
             </p>
           </div>
@@ -329,7 +338,9 @@ export function GenerationPanel({
             <p className="text-xs text-muted-foreground">
               {model?.provider === "replicate"
                 ? "Bills your Replicate account per second of video; the estimate on the job uses Replicate's published price."
-                : "Uses your Higgsfield API balance. A cost estimate is requested first and shown on the job when Higgsfield returns one."}{" "}
+                : model?.provider === "kie"
+                  ? "Bills your kie.ai credits per second of video; the estimate on the job uses kie.ai's published price. The start image is hosted through Higgsfield's upload."
+                  : "Uses your Higgsfield API balance. A cost estimate is requested first and shown on the job when Higgsfield returns one."}{" "}
               Results always need your review.
             </p>
           </>

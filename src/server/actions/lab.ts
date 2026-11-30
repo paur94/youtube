@@ -27,6 +27,7 @@ import {
   type LabVideoMode,
   storyFromOutput,
 } from "@/lib/lab";
+import { estimateKieCost, KIE_PROVIDER, kieToRemoteStatus } from "@/lib/kie";
 import { estimateReplicateCost, REPLICATE_PROVIDER, replicateToRemoteStatus } from "@/lib/replicate";
 import { labChildSafetyBlocker } from "@/lib/lab-qc";
 import { buildLabStoryPrompt } from "@/server/ai/lab-prompt";
@@ -35,6 +36,7 @@ import { getOpenAIConfig, OPENAI_NOT_CONFIGURED_MESSAGE, runOpenAIStructuredGene
 import { extractLastFrame, FfmpegError } from "@/server/media/ffmpeg";
 import { downloadMedia, MediaError, resolveMediaPath, saveMedia } from "@/server/media/storage";
 import { getHiggsfieldClient, HiggsfieldError, NOT_CONFIGURED_MESSAGE as HIGGSFIELD_NOT_CONFIGURED } from "@/server/providers/higgsfield";
+import { getKieClient, KIE_NOT_CONFIGURED_MESSAGE, KieError, uploadForKie } from "@/server/providers/kie";
 import { getReplicateClient, REPLICATE_NOT_CONFIGURED_MESSAGE, ReplicateError } from "@/server/providers/replicate";
 
 import type { ActionResult } from "./ideas";
@@ -61,7 +63,7 @@ async function loadProject(id: string) {
 }
 
 function providerMessage(error: unknown, fallback: string) {
-  return error instanceof HiggsfieldError || error instanceof ReplicateError || error instanceof MediaError ? error.message : fallback;
+  return error instanceof HiggsfieldError || error instanceof ReplicateError || error instanceof KieError || error instanceof MediaError ? error.message : fallback;
 }
 
 async function readStored(filePath: string) {
@@ -209,6 +211,16 @@ type Provider = {
 };
 
 function getProvider(model: HiggsfieldModel): Provider | { error: string } {
+  if (model.provider === KIE_PROVIDER) {
+    const kie = getKieClient();
+    if (!kie) return { error: KIE_NOT_CONFIGURED_MESSAGE };
+    return {
+      label: "kie.ai",
+      upload: uploadForKie,
+      estimate: async (body) => estimateKieCost(model, body),
+      submit: async (body) => ({ requestId: await kie.createTask(model.path, body), running: false }),
+    };
+  }
   if (model.provider === REPLICATE_PROVIDER) {
     const replicate = getReplicateClient();
     if (!replicate) return { error: REPLICATE_NOT_CONFIGURED_MESSAGE };
@@ -429,6 +441,10 @@ export async function generateLabVideo(projectId: string, sceneId: string): Prom
 }
 
 function statusReader(provider: string) {
+  if (provider === KIE_PROVIDER) {
+    const kie = getKieClient();
+    return kie && (async (id: string) => kieToRemoteStatus(await kie.getTask(id)));
+  }
   if (provider === REPLICATE_PROVIDER) {
     const replicate = getReplicateClient();
     return replicate && (async (id: string) => replicateToRemoteStatus(await replicate.getPrediction(id)));
@@ -444,14 +460,18 @@ function statusReader(provider: string) {
 async function applyRemoteStatus(job: LabJob, recheck: boolean): Promise<{ changed: boolean; message?: string }> {
   if (!job.externalRequestId) return { changed: false, message: "This job never reached the provider. Generate again." };
   const read = statusReader(job.provider);
-  if (!read) return { changed: false, message: job.provider === REPLICATE_PROVIDER ? REPLICATE_NOT_CONFIGURED_MESSAGE : HIGGSFIELD_NOT_CONFIGURED };
+  if (!read) {
+    const message =
+      job.provider === REPLICATE_PROVIDER ? REPLICATE_NOT_CONFIGURED_MESSAGE : job.provider === KIE_PROVIDER ? KIE_NOT_CONFIGURED_MESSAGE : HIGGSFIELD_NOT_CONFIGURED;
+    return { changed: false, message };
+  }
   let remote;
   try {
     remote = await read(job.externalRequestId);
   } catch (error) {
     return { changed: false, message: providerMessage(error, "Status check failed") }; // transient; polling tries again
   }
-  const label = job.provider === REPLICATE_PROVIDER ? "Replicate" : "Higgsfield";
+  const label = job.provider === REPLICATE_PROVIDER ? "Replicate" : job.provider === KIE_PROVIDER ? "kie.ai" : "Higgsfield";
   const timeoutMs = recheck ? Infinity : JOB_TIMEOUT_MS;
   const update = interpretRemoteStatus(remote, { submittedAt: job.submittedAt, outputKind: job.kind }, new Date(), timeoutMs, label);
   if (!update.terminal) {
