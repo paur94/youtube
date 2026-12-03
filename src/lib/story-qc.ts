@@ -1,5 +1,12 @@
 import { z } from "zod";
 
+import {
+  type ClipEnding,
+  clipEndingOutputSchema,
+  type SceneContinuityPlan,
+  sceneContinuityPlanSchema,
+  type TransitionDecision,
+} from "./continuity/state";
 import type { GateState } from "./generation-qc";
 import type { SceneFrames } from "./kling";
 import type { CheckStatus } from "./short-qc";
@@ -119,6 +126,8 @@ export const preflightResultSchema = z.object({
       shots: z.array(shotSpecSchema),
       issues: z.array(modelIssueSchema),
       promptAdditions: z.string(),
+      /** Planned start and end states and the transition into the scene (Story Continuity Engine). */
+      continuity: sceneContinuityPlanSchema,
     }),
   ),
 });
@@ -135,6 +144,10 @@ export const visionResultSchema = z.object({
 });
 export type VisionResult = z.infer<typeof visionResultSchema>;
 
+/** Clips also report their actual ending and the best frame to continue from; stills don't. */
+export const visionClipResultSchema = visionResultSchema.extend({ ending: clipEndingOutputSchema });
+export type VisionClipResult = z.infer<typeof visionClipResultSchema>;
+
 /** Stored in production_scenes.continuity. */
 export type ScenePreflight = {
   specHash: string;
@@ -143,6 +156,8 @@ export type ScenePreflight = {
   shots: ShotSpec[];
   issues: QcIssue[];
   promptAdditions: string;
+  /** Planned states and transition; missing on checks made before continuity planning existed. */
+  plan?: SceneContinuityPlan;
 };
 
 export type PromptRevision = { prompt: string; replacedAt: string; reason: string };
@@ -161,6 +176,8 @@ export type SceneContinuity = {
   frames?: SceneFrames;
   /** Pre-generation QC: the AI review and the approval of the exact clip request; see ./generation-qc. */
   gate?: GateState;
+  /** The person's choices about the transition into this scene; see ./continuity/state. */
+  transition?: TransitionDecision;
 };
 
 export const EMPTY_SCENE_CONTINUITY: SceneContinuity = { referenceAssetIds: [], preflight: null, dismissed: [], promptHistory: [] };
@@ -182,6 +199,8 @@ export type VisionReport = {
   thumbnail: { time: number; ok: boolean; note: string };
   summary: string;
   promptAdditions: string;
+  /** Clips only: the actual ending state and the best continuity frame; see ./continuity/state. */
+  ending?: ClipEnding;
 };
 
 export function readVisionReport(metadata: Record<string, unknown> | null | undefined): VisionReport | null {

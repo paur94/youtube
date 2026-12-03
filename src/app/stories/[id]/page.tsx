@@ -6,6 +6,7 @@ import { connection } from "next/server";
 import { Suspense } from "react";
 import { z } from "zod";
 
+import { ContinuitySummaryCard } from "@/components/continuity/continuity-summary";
 import { PageHeader } from "@/components/page-header";
 import {
   ApprovalPanel,
@@ -163,6 +164,12 @@ async function StoryData({ params }: Pick<PageProps<"/stories/[id]">, "params">)
               />
             </CardContent>
           </Card>
+
+          {planId && (
+            <Suspense fallback={<Skeleton className="h-40 rounded-xl" />}>
+              <ContinuitySummaryCard planId={planId} />
+            </Suspense>
+          )}
 
           <Card>
             <CardHeader>

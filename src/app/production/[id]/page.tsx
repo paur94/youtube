@@ -19,6 +19,7 @@ import {
   SceneOrderButtons,
 } from "@/components/production/plan-actions";
 import { ProgressBar, ProgressLegend } from "@/components/production/progress";
+import { ContinuityDashboard } from "@/components/continuity/continuity-dashboard";
 import { PlanQcCard } from "@/components/qc/plan-qc-card";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -37,7 +38,8 @@ import { getOpenAIConfig } from "@/server/ai/openai";
 import { getHiggsfieldConfig } from "@/server/providers/higgsfield";
 import { getKieConfig } from "@/server/providers/kie";
 import { getReplicateConfig } from "@/server/providers/replicate";
-import { getPlanQcOverview } from "@/server/qc/service";
+import { getStoryContinuity } from "@/server/continuity/service";
+import { getPlanQcOverview, loadPlanQc } from "@/server/qc/service";
 import { getPlan } from "@/server/queries/production";
 import { cn } from "@/lib/utils";
 
@@ -79,8 +81,9 @@ async function PlanData({ params }: Pick<PageProps<"/production/[id]">, "params"
   await connection();
   const { id } = await params;
   if (!z.uuid().safeParse(id).success) notFound();
-  const [plan, qcOverview] = await Promise.all([getPlan(id), getPlanQcOverview(id)]);
-  if (!plan || !qcOverview) notFound();
+  const [plan, qcOverview, planQc] = await Promise.all([getPlan(id), getPlanQcOverview(id), loadPlanQc(id)]);
+  if (!plan || !qcOverview || !planQc) notFound();
+  const continuity = plan.scenes.length ? (await getStoryContinuity(planQc)).view : null;
 
   const progress = summarizeProgress(plan.scenes);
   const costs = summarizeCosts(plan.jobs);
@@ -201,6 +204,22 @@ async function PlanData({ params }: Pick<PageProps<"/production/[id]">, "params"
               </ol>
             )}
           </Card>
+
+          {continuity && (
+            <Card id="continuity" className="scroll-mt-20">
+              <CardHeader>
+                <CardTitle>Story continuity</CardTitle>
+                <CardDescription>
+                  Every scene is one moment of the same film. Each transition compares where the previous clip actually ended with
+                  where this scene starts. Inspect a clip (&quot;Inspect vs story&quot;) to analyse its ending; nothing here runs
+                  on its own.
+                </CardDescription>
+              </CardHeader>
+              <CardContent>
+                <ContinuityDashboard view={continuity} planId={plan.id} aspectRatio={plan.aspectRatio} />
+              </CardContent>
+            </Card>
+          )}
 
           {plan.scenes.length > 0 && <PlanQcCard planId={plan.id} overview={qcOverview} claudeConfigured={getClaudeConfig().configured} openaiConfigured={getOpenAIConfig().configured} />}
         </div>

@@ -1,3 +1,4 @@
+import type { SceneState, TransitionType } from "@/lib/continuity/state";
 import { type ContinuityBible, describeShots, type QcScene, type ShotSpec } from "@/lib/story-qc";
 
 // Kept byte-stable (no dates or ids) so they can be prompt-cached.
@@ -20,6 +21,11 @@ For every scene, in order:
 - Find contradictions between dialogue/narration and what the scene shows: looking or turning cues, things that are mentioned or pointed at but not described as visible, counts, left/right/up/down, who speaks vs who is on screen, actions described in dialogue that nobody performs, and appearance or prop changes compared with the bible and earlier scenes.
 - Do not repeat purely stylistic preferences. If a scene is consistent, return no issues for it.
 - promptAdditions: explicit visual requirements (one per line) the video model needs so the shots come out right: positions, gaze directions, exact counts with their source ("The machine makes exactly two cones, one at a time; Mila gets the first, Levon the second"), what is attached to or separate from what ("The balloon floats free in the sky; the drone flies past it without touching it"), objects that must be in frame, fixed colours. Empty when the prompt already covers everything.
+- continuity: the scenes are consecutive moments of ONE film, not separate clips. Plan the state of the story at both ends of the scene:
+  - startState: exactly what is on screen in the scene's first frame; endState: exactly what is on screen in its last frame. For every character on screen: position (in frame and in the place), posture, orientation, outfit, appearance, expression, emotion, holding (object names), physical (persistent changes such as injuries, dirt, wet clothes, accessories put on or taken off). For every object that matters: location, size, colour, owner, heldBy (character name or ""), condition. Environment (location, background, weather, lighting, timeOfDay), camera (position, angle, framing, movement, lens). actions: completed (finished by that moment, in this or earlier scenes), ongoing (in progress at that moment), next (what is about to happen). narrative: a one-sentence summary of the story so far and what mustHappenNext.
+  - A scene's startState continues the previous scene's endState unless the transition changes place or time: nothing held is dropped, no injury heals, no outfit changes, no completed action starts over, unless the script shows it happening. Each endState must leave the next scene a natural starting point.
+  - transition: how this scene follows the previous one. type: continuous_action (the same action continues straight on), movement_continuation (a character keeps moving through the cut), object_handoff (an object passes between characters across the cut), camera_continuation (a camera move continues), location_change, time_skip, or cinematic_cut (a deliberate cut to another angle or moment in the same place). Pick location_change or time_skip only when the script really changes place or time; scene 1 is cinematic_cut. previousEnding, currentBeginning, expected (the cut in one sentence), characterMoves and objectMoves (what must move during this scene, with direction and end point), camera, risks (what a video model is likely to get wrong at this cut).
+  Use "" or [] for anything unknown. Use the exact character names from the character sheets.
 
 ${ISSUE_RULES}
 
@@ -54,7 +60,7 @@ export function buildPreflightPrompt(input: {
     .join("\n\n");
   return {
     system: PREFLIGHT_SYSTEM_PROMPT,
-    user: `Story: ${input.title}\nVisual style: ${input.visualStyle || "(not set)"}\n\n<character_sheets>\n${cast}\n</character_sheets>\n\n${scenes}\n\nCheck every scene and return the bible, shots, issues and prompt additions.`,
+    user: `Story: ${input.title}\nVisual style: ${input.visualStyle || "(not set)"}\n\n<character_sheets>\n${cast}\n</character_sheets>\n\n${scenes}\n\nCheck every scene and return the bible, shots, issues, prompt additions and continuity plan.`,
   };
 }
 
@@ -110,4 +116,29 @@ export function buildVisionText(input: {
     `<continuity_bible>\n${bible}\n</continuity_bible>`,
     "Compare the frames with the story and report mismatches.",
   ].join("\n");
+}
+
+// ---------- Clip ending (Story Continuity Engine) ----------
+
+export const CLIP_ENDING_RULES = `This clip is one scene of a continuous film: the next scene starts from its ending. Besides the inspection above, analyse the ending:
+- ending.state: what the clip ACTUALLY shows at its end (judge from the TAIL candidates, mainly the true final frame), never what the script says should be there. Every character on screen with position (in frame and in the place), posture, orientation, outfit, appearance, expression, emotion, holding (object names) and physical (persistent changes: injuries, dirt, wet clothes, accessories). Every object that matters with location, size, colour, owner, heldBy (character or ""), condition. Environment, camera, actions (completed by the end of the clip, ongoing at the cut, next) and narrative (what has happened so far, what must happen next). Use the names from the script; "" or [] for anything you can't see.
+- ending.matchesPlan: true when the actual ending agrees with the planned ending given below closely enough for the next scene to start from it (or no plan is given). Report every difference that matters (an object that vanished or changed hands, a character in a different place or pose, an outfit or injury change) as an issue with timestamp, expected and observed, and a fix for the prompt.
+- ending.bestFrame: which TAIL candidate the next scene should start from. Prefer the true final frame when it is sharp, unoccluded, artifact-free and shows everyone in their final position (verdict use_last). Otherwise pick the closest clean candidate (use_nearby) and say why. Lower blur scores are sharper. If no candidate is usable (all blurred, mid-motion, occluded, distorted, or the characters are in the wrong places), choose the least bad one, set verdict needs_transition_image, and write transitionImagePrompt: one paragraph describing the corrected still image the next scene should start from (who is where, in what pose, holding what, setting, lighting, camera framing), in the visual style of the clip.
+- ending.candidateNotes: for each TAIL candidate (by number), its problems (motion blur, occlusion, artifacts, wrong positions), or "" when it is clean.
+- ending.summary: one sentence on how the clip ends.`;
+
+export function buildClipEndingText(input: {
+  candidates: number;
+  expectedEnd: SceneState | null;
+  next: { number: number; transition: TransitionType | null; start: SceneState | null } | null;
+}) {
+  const compact = (state: SceneState) => JSON.stringify(state);
+  return [
+    `The last ${input.candidates} images are TAIL candidates from the clip's final second, in time order.`,
+    `<planned_ending>\n${input.expectedEnd ? compact(input.expectedEnd) : "(no plan: describe what you see)"}\n</planned_ending>`,
+    input.next
+      ? `<next_scene number="${input.next.number}" transition="${input.next.transition ?? "unknown"}">\n${input.next.start ? `Planned start: ${compact(input.next.start)}` : "(no plan)"}\n</next_scene>`
+      : "<next_scene>(none: this is the last scene)</next_scene>",
+    "Analyse the ending and pick the continuity frame.",
+  ].join("\n\n");
 }

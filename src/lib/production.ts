@@ -622,6 +622,8 @@ export type VideoPromptInput = {
   voiced: boolean;
   /** Music mood to ask a voiced model for (see clipMusicMood); without one the clip has no music. */
   music?: string | null;
+  /** The Story Continuity Engine's section for this scene (see @/lib/continuity/prompt); "" when none applies. */
+  continuity?: string;
 };
 
 /** The identifying first sentence of a character's bible entry, unless it already names clothes. */
@@ -691,6 +693,8 @@ export function buildVideoPrompt(input: VideoPromptInput) {
     // (counts, who holds what, what stays attached), so they travel with the action.
     parts.push(extractCorrections(input.visualPrompt));
   }
+  // Where the clip sits in the story: previous ending, start and end states, what must persist.
+  if (input.continuity?.trim()) parts.push(input.continuity.trim());
 
   if (input.voiced) {
     const music = input.music?.replace(/\s+/g, " ").replace(/[\s.,;:!]+$/, "").trim();

@@ -256,7 +256,7 @@ export function StoryWorkspace({
               <Textarea
                 aria-label="Revision notes"
                 rows={2}
-                maxLength={2000}
+                maxLength={4000}
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
                 placeholder="e.g. Make the ending funnier and add a counting song in scene 3"

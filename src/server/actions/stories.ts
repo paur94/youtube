@@ -42,7 +42,7 @@ import type { ActionResult } from "./ideas";
 // before deploying anywhere reachable from the network.
 
 const idSchema = z.uuid();
-const notesSchema = z.string().trim().max(2000, "Revision notes are limited to 2000 characters");
+const notesSchema = z.string().trim().max(4000, "Revision notes are limited to 4000 characters");
 
 const DB_ERROR = "Could not reach the database. Is Postgres running (npm run db:up)?";
 

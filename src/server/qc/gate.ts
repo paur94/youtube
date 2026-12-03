@@ -1,5 +1,7 @@
 import "server-only";
 
+import { readFile } from "node:fs/promises";
+
 import { and, desc, eq, inArray, ne } from "drizzle-orm";
 
 import { db } from "@/db";
@@ -17,13 +19,16 @@ import {
   readGateState,
   reviewChecks,
 } from "@/lib/generation-qc";
+import { requiresVisualMatch, TRANSITION_LABELS, type TransitionPlan, type TransitionType } from "@/lib/continuity/state";
 import { getHiggsfieldModel } from "@/lib/higgsfield";
 import { describeKlingFrames, readSceneFrames } from "@/lib/kling";
 import { formatDialogue } from "@/lib/stories";
 import { describeShots, formatSeconds, readVisionReport, visionStatus } from "@/lib/story-qc";
 import { buildGateReviewText, gateReviewSystemPrompt } from "@/server/ai/gate-prompt";
 import { getOpenAIConfig, OPENAI_NOT_CONFIGURED_MESSAGE, runOpenAIStructuredGeneration } from "@/server/ai/openai";
+import { frameOrigin, sceneContinuity } from "@/server/continuity/service";
 import { getFfmpegVersion } from "@/server/media/ffmpeg";
+import { resolveMediaPath } from "@/server/media/storage";
 import { buildSceneClipPrompt, loadSceneForGeneration, pickCharacterReferences } from "@/server/production/service";
 
 import { generationBlockers, loadSceneQc, logUsage, type QcResult, referenceImage, sceneContentKey, updateSceneContinuity } from "./service";
@@ -63,11 +68,14 @@ export async function loadKidsGate(sceneId: string) {
 
   const startImages: KidsGateContext["startImages"] = {};
   for (const a of sceneAssets.filter((x) => x.kind === "image" && x.status === "approved")) {
-    const lastOf = a.metadata?.lastFrameOfScene;
+    const origin = frameOrigin(a);
     startImages[a.id] = {
-      label: lastOf !== undefined ? `Last frame of scene ${lastOf} r${a.revision}` : `Scene keyframe r${a.revision}`,
-      sceneKeyframe: lastOf === undefined,
+      label: origin
+        ? `${origin.time !== null ? `Frame at ${origin.time.toFixed(2)}s` : "Last frame"} of scene ${origin.sceneNumber} r${a.revision}`
+        : `Scene keyframe r${a.revision}`,
+      sceneKeyframe: !origin,
       contentType: a.contentType,
+      ...(origin ? { fromClip: true } : {}),
     };
   }
   for (const a of characterRefs) {
@@ -83,8 +91,9 @@ export async function loadKidsGate(sceneId: string) {
   const report = latestClip ? readVisionReport(latestClip.metadata) : null;
   const inspection = latestClip ? visionStatus(report, s.state.specHash, s.continuity.dismissed) : null;
 
+  const continuity = await sceneContinuity(loaded, sceneId);
   const ctx: KidsGateContext = {
-    contentKey: sceneContentKey(s, loaded.plan),
+    contentKey: sceneContentKey(s, loaded.plan, continuity?.key ?? ""),
     durationSeconds: s.scene.durationSeconds,
     action: s.scene.action,
     startImages,
@@ -104,8 +113,9 @@ export async function loadKidsGate(sceneId: string) {
     aiConfigured: getOpenAIConfig().configured,
     state: readGateState(s.continuity.gate),
     dismissed: s.continuity.dismissed,
+    ...(continuity ? { continuity: continuity.gate } : {}),
   };
-  return { ctx, loaded, s, sceneAssets, characterRefs, picked, frameRows, frames, latestClip, report };
+  return { ctx, loaded, s, sceneAssets, characterRefs, picked, frameRows, frames, latestClip, report, continuity };
 }
 
 function resolveModel(modelId: string | null) {
@@ -145,6 +155,18 @@ export async function approvedRequest(sceneId: string): Promise<{ modelId: strin
 }
 
 const isReviewRule = (label: string) => label.startsWith("AI review");
+
+function plannedTransition(gate: NonNullable<Awaited<ReturnType<typeof loadKidsGate>>>) {
+  const input = gate.continuity?.inputs[gate.continuity.index];
+  return input?.plan?.transition ?? null;
+}
+
+function transitionLine(type: TransitionType, plan: TransitionPlan | null) {
+  const parts = [`Transition from the previous scene: ${TRANSITION_LABELS[type]}${requiresVisualMatch(type) ? " (must continue the previous frame exactly)" : " (no visual match with the previous frame needed)"}.`];
+  if (plan?.expected.trim()) parts.push(plan.expected.trim());
+  if (plan?.risks.length) parts.push(`Known risks: ${plan.risks.join("; ")}.`);
+  return parts.join(" ");
+}
 
 /**
  * One OpenAI vision call that looks at the start, middle and end frames and the references, reads the exact
@@ -194,6 +216,12 @@ export async function runSceneGateReview(sceneId: string, modelId: string, start
     images.push({ label: `Scene reference r${a.revision} (prop, place or style)`, asset: a });
   }
 
+  // The previous scene's continuity frame, unless the clip already starts on it or the cut doesn't need to match.
+  const transition = gate.continuity?.gate.transition ?? null;
+  const prevFrame = gate.continuity?.previousFrame ?? null;
+  const startOrigin = start ? frameOrigin(byId.get(start) ?? { metadata: null }) : null;
+  const attachPrevious = prevFrame && transition && requiresVisualMatch(transition.type) && startOrigin?.clipId !== prevFrame.clipId;
+
   const ffmpeg = Boolean(await getFfmpegVersion());
   // Images go before the text in attach order, so the legend numbers them.
   const urls: string[] = [];
@@ -208,7 +236,16 @@ export async function runSceneGateReview(sceneId: string, modelId: string, start
     legend.push(`Image ${urls.length}: ${image.label}`);
   }
 
-  let prompt = await buildSceneClipPrompt(generation, model);
+  if (attachPrevious) {
+    const file = resolveMediaPath(prevFrame.filePath);
+    const jpeg = file ? await readFile(file).catch(() => null) : null;
+    if (jpeg) {
+      urls.push(`data:image/jpeg;base64,${jpeg.toString("base64")}`);
+      legend.push(`Image ${urls.length}: PREVIOUS SCENE's final frame (scene ${prevFrame.sceneNumber} at ${prevFrame.time.toFixed(2)}s); this clip must continue from it`);
+    }
+  }
+
+  let prompt = await buildSceneClipPrompt(generation, model, gate.continuity?.section(needsStart) ?? "");
   if (needsStart && gm.keyframes) {
     const note = describeKlingFrames({ middle: gate.frames.middleAssetIds.length, end: Boolean(gate.frames.endAssetId) });
     if (note) prompt = `${prompt}\n\n${note}`;
@@ -234,6 +271,7 @@ export async function runSceneGateReview(sceneId: string, modelId: string, start
       `Keyframe description (visual prompt): ${s.scene.visualPrompt || "(none)"}`,
       ...(shots.length ? [`Shot list from the story check:\n${describeShots(shots)}`] : []),
       ...(bible ? [`Continuity bible: ${bible.characters.map((c) => `${c.name}: ${c.appearance}; outfit ${c.outfit}`).join(" | ")}`] : []),
+      ...(transition ? [transitionLine(transition.type, plannedTransition(gate))] : []),
     ],
     prompt,
     ruleFindings: kidsGateRules(ctx, gm, start),

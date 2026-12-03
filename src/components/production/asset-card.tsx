@@ -30,6 +30,7 @@ import { IssueCounts, QcIssueList } from "@/components/qc/qc-issue-list";
 import { VisionBadge } from "@/components/qc/vision-badge";
 import type { SceneOverlay } from "@/lib/overlays";
 import { ASSET_SOURCE_LABELS, type AssetKind, type AssetSource, type AssetStatus } from "@/lib/production";
+import type { FrameVerdict } from "@/lib/continuity/state";
 import type { QcIssue, VisionStatus } from "@/lib/story-qc";
 import {
   deleteSceneAsset,
@@ -72,6 +73,8 @@ export type AssetItem = {
     checkedAt: string | null;
     thumbnailNote: string | null;
   };
+  /** Clips only: the continuity frame the inspection recommends for the next scene. */
+  continuityFrame?: { time: number; verdict: FrameVerdict } | null;
 };
 
 function formatBytes(bytes: number) {
@@ -232,11 +235,15 @@ export function AssetCard({
               size="sm"
               variant="outline"
               disabled={pending}
-              title="Saves this clip's last frame as the next scene's start image, so the cut is seamless"
-              onClick={() => run(() => sendLastFrameToNextScene(asset.id))}
+              title={
+                asset.continuityFrame
+                  ? `Saves the frame the inspection recommends (${asset.continuityFrame.time.toFixed(2)}s) as the next scene's start image`
+                  : "Saves this clip's last frame as the next scene's start image, so the cut is seamless"
+              }
+              onClick={() => run(() => sendLastFrameToNextScene(asset.id, asset.continuityFrame?.time ?? null))}
             >
               <SkipForwardIcon />
-              Last frame to next scene
+              {asset.continuityFrame?.verdict === "use_nearby" ? "Best frame to next scene" : "Last frame to next scene"}
             </Button>
           )}
           {asset.status === "approved" && (

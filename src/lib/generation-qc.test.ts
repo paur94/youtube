@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 
+import type { ContinuityGateContext } from "./continuity/gate";
+
 import {
   countActions,
   evaluateGate,
@@ -10,6 +12,7 @@ import {
   type GateReview,
   type KidsGateContext,
   type KidsGateModel,
+  kidsContentKey,
   kidsGateRules,
   previousReviewLines,
   reviewChecks,
@@ -202,5 +205,59 @@ describe("previousReviewLines", () => {
   it("notes an edit, and a review that found nothing", () => {
     const lines = previousReviewLines(review({ checks: [], reviewedText: "old" }), "new")!;
     expect(lines).toEqual(["The prompt was edited since that review.", "(it found no critical issues or warnings)"]);
+  });
+});
+
+describe("story continuity in the kids gate", () => {
+  const continuity: ContinuityGateContext = {
+    sceneNumber: 2,
+    sceneCount: 2,
+    transition: { type: "continuous_action", source: "plan" },
+    planCurrent: true,
+    previous: { number: 1, clip: { assetId: "c1", revision: 1, analyzed: true, verdict: "use_last", bestTime: 4.96, matchesPlan: true } },
+    lastFrames: { frame: { clipId: "c1", sceneNumber: 1, time: 4.96 } },
+    startFindings: [],
+    startFindingsSource: "clip",
+    endFindings: [],
+    nextNumber: null,
+    missingReferences: [],
+  };
+  const startImages = {
+    img1: { label: "Scene keyframe r1", sceneKeyframe: true, contentType: "image/png" },
+    frame: { label: "Frame at 4.96s of scene 1 r1", sceneKeyframe: false, contentType: "image/png", fromClip: true },
+  };
+
+  it("judges a previous-clip frame by the transition instead of warning that it isn't the keyframe", () => {
+    const checks = kidsGateRules(ctx({ startImages, continuity }), kling, "frame");
+    expect(checks.map((c) => c.label)).not.toContain("Start frame isn't this scene's keyframe");
+    expect(checks.find((c) => c.label === "Starts on the previous clip's frame")).toMatchObject({ group: "continuity", status: "passed" });
+  });
+
+  it("warns when a continuous transition starts on the scene keyframe", () => {
+    const checks = kidsGateRules(ctx({ startImages, continuity }), kling, "img1");
+    expect(checks.find((c) => c.label === "Doesn't start on the previous frame")).toMatchObject({ group: "continuity", status: "warning" });
+  });
+
+  it("keeps the old keyframe warning for contexts without continuity", () => {
+    const checks = kidsGateRules(ctx({ startImages }), kling, "frame");
+    expect(checks.map((c) => c.label)).toContain("Start frame isn't this scene's keyframe");
+  });
+
+  it("leaves the content key unchanged without continuity data, so earlier approvals stay valid", () => {
+    const input = {
+      visualPrompt: "p",
+      action: "a",
+      setting: "s",
+      dialogue: [],
+      durationSeconds: 5,
+      negativePrompt: "",
+      visualStyle: null,
+      characters: [],
+      middleAssetIds: [],
+      endAssetId: null,
+      referenceAssetIds: [],
+    };
+    expect(kidsContentKey({ ...input, continuity: "" })).toBe(kidsContentKey(input));
+    expect(kidsContentKey({ ...input, continuity: "abc" })).not.toBe(kidsContentKey(input));
   });
 });

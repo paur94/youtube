@@ -7,6 +7,7 @@ import { z } from "zod";
 import { db } from "@/db";
 import { assets, characters, productionScenes } from "@/db/schema";
 import { readVisionReport } from "@/lib/story-qc";
+import { continuitySectionFor } from "@/server/continuity/scene";
 import { submitApiGeneration } from "@/server/production/service";
 import { approvedRequest, runSceneGateReview, setSceneGateApproval } from "@/server/qc/gate";
 import {
@@ -208,8 +209,8 @@ export async function regenerateFailedClips(planId: string, confirmed: boolean):
   return guarded("regenerateFailedClips", async () => {
     const loaded = await loadPlanQc(id.data);
     if (!loaded) return { ok: false, message: "Plan not found" };
-    const result = await regenerateFailedScenes(id.data, approvedRequest, (sceneId, modelId, startAssetId) =>
-      submitApiGeneration({ sceneId, modelId, startAssetId }),
+    const result = await regenerateFailedScenes(id.data, approvedRequest, async (sceneId, modelId, startAssetId) =>
+      submitApiGeneration({ sceneId, modelId, startAssetId, continuity: await continuitySectionFor(sceneId, modelId) }),
     );
     revalidateQc(id.data);
     return result;

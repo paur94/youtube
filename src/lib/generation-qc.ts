@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { type ContinuityGateContext, continuityRules } from "./continuity/gate";
 import { type HiggsfieldModel, modelDuration } from "./higgsfield";
 import { supportsKeyframes } from "./kling";
 import { parseTimeline } from "./production";
@@ -412,7 +413,13 @@ export function moderationRisks(text: string) {
 
 // ---------- Kids Studio (production scenes) ----------
 
-export type KidsStartImage = { label: string; sceneKeyframe: boolean; contentType: string | null };
+export type KidsStartImage = {
+  label: string;
+  sceneKeyframe: boolean;
+  contentType: string | null;
+  /** Saved from a frame of another scene's clip (judged by the continuity checks instead). */
+  fromClip?: boolean;
+};
 
 export type PreviousClip = {
   revision: number;
@@ -432,6 +439,8 @@ export type KidsGateContext = {
   aiConfigured: boolean;
   state: GateState;
   dismissed: string[];
+  /** Story Continuity Engine: the scene's place in the story; missing in contexts built before it existed. */
+  continuity?: ContinuityGateContext;
 };
 
 export type KidsGateModel = {
@@ -481,7 +490,8 @@ export function kidsGateRules(ctx: KidsGateContext, model: KidsGateModel | null,
   // Frames.
   if (start) {
     if (start.sceneKeyframe) add("frames", "passed", "Start frame", `Starts on this scene's approved keyframe (${start.label}).`);
-    else {
+    // Whether a frame of another clip is the right start depends on the transition: the continuity checks judge it.
+    else if (!(start.fromClip && ctx.continuity)) {
       add("frames", "warning", "Start frame isn't this scene's keyframe", `The clip opens on "${start.label}" instead of the composition approved for this scene.`, {
         fix: "Use this scene's own approved keyframe as the start image, or confirm this frame is intended.",
       });
@@ -558,6 +568,13 @@ export function kidsGateRules(ctx: KidsGateContext, model: KidsGateModel | null,
     );
   }
 
+  // Story continuity: the previous scene's actual ending, the transition, and the next scene.
+  if (ctx.continuity) {
+    for (const r of continuityRules(ctx.continuity, needsStart ? startAssetId : null)) {
+      add("continuity", r.status, r.label, r.detail, r.fix ? { fix: r.fix } : {});
+    }
+  }
+
   out.push(reviewRule(ctx.state, ctx.contentKey, { modelId: model?.id ?? null, startAssetId: needsStart ? startAssetId : null }, ctx.aiConfigured, "OpenAI"));
   return out;
 }
@@ -593,9 +610,12 @@ export function kidsContentKey(input: {
   middleAssetIds: string[];
   endAssetId: string | null;
   referenceAssetIds: string[];
+  /** Hash of the continuity section's inputs; left out of the key when empty so older approvals stay valid. */
+  continuity?: string;
 }) {
   return hashText(
     JSON.stringify([
+      ...(input.continuity ? [input.continuity] : []),
       input.visualPrompt.trim(),
       input.action.trim(),
       input.setting.trim(),

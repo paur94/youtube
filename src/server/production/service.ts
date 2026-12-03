@@ -483,6 +483,11 @@ export type SubmitOptions = {
   /** Image used as the first frame for image-to-video models; see startImageProblem. */
   startAssetId?: string | null;
   numImages?: number;
+  /**
+   * The scene's story continuity section for video models (see @/server/continuity/scene). Computed by the
+   * caller so provider code stays free of continuity analysis; "" when none applies.
+   */
+  continuity: string;
 };
 
 /**
@@ -507,6 +512,7 @@ function startImageProblem(start: Asset | undefined, scene: Pick<ProductionScene
 export async function buildSceneClipPrompt(
   loaded: NonNullable<Awaited<ReturnType<typeof loadSceneForGeneration>>>,
   model: HiggsfieldModel,
+  continuity: string,
 ) {
   const { scene, plan } = loaded;
   return buildVideoPrompt({
@@ -520,6 +526,7 @@ export async function buildSceneClipPrompt(
     startImage: model.input === "image",
     voiced: generatesAudio(model),
     music: await loadClipMusic(plan, scene),
+    continuity,
   });
 }
 
@@ -539,7 +546,7 @@ export async function submitApiGeneration(options: SubmitOptions): Promise<Servi
   let negativePrompt = scene.negativePrompt;
   if (model.output === "video") {
     const voiced = generatesAudio(model);
-    prompt = await buildSceneClipPrompt(loaded, model);
+    prompt = await buildSceneClipPrompt(loaded, model, options.continuity);
     negativePrompt = [negativePrompt.trim(), VIDEO_NEGATIVE_PROMPT, voiced ? DIALOGUE_NEGATIVE_PROMPT : ""]
       .filter(Boolean)
       .join(", ");

@@ -5,6 +5,7 @@ import { copyFile, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs
 import { tmpdir } from "node:os";
 import path from "node:path";
 
+import { parseBlurdetect, roundTime, TAIL_SECONDS } from "@/lib/continuity/frames";
 import { buildConcatArgs, type EditSettings, parseProgressSeconds, pickFps, type VideoClip } from "@/lib/long-video";
 import { buildOverlayBurnArgs, buildOverlayImageArgs, overlayLayout, placeOverlays, type SceneOverlay } from "@/lib/overlays";
 import {
@@ -394,7 +395,7 @@ export async function extractFrames(relativePath: string, times: number[], width
     // -ss before -i seeks fast to the nearest keyframe, then decodes forward to the exact time.
     const jpeg = await runBinary(ffmpeg, [
       "-hide_banner", "-nostdin", "-loglevel", "error",
-      "-ss", time.toFixed(2), "-i", input,
+      "-ss", time.toFixed(3), "-i", input,
       "-frames:v", "1", "-vf", `scale=${width}:-2`, "-q:v", "5",
       "-f", "image2pipe", "-vcodec", "mjpeg", "pipe:1",
     ]);
@@ -423,6 +424,32 @@ export async function extractLastFrame(relativePath: string) {
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+}
+
+/**
+ * Blur score of every frame in the clip's last `seconds` (one local decode, nothing saved), with absolute
+ * clip times. Higher scores are blurrier. Used to pick continuity frame candidates.
+ */
+export async function measureTailBlur(relativePath: string, durationSeconds: number, seconds = TAIL_SECONDS) {
+  const { ffmpeg } = getFfmpegPaths();
+  const window = Math.min(seconds, durationSeconds);
+  const { stdout } = await run(ffmpeg, [
+    "-hide_banner", "-nostdin", "-loglevel", "error",
+    "-sseof", `-${window.toFixed(2)}`, "-i", absolute(relativePath),
+    "-an", "-vf", "blurdetect,metadata=print:file=-", "-f", "null", "-",
+  ]);
+  const start = Math.max(0, durationSeconds - window);
+  return parseBlurdetect(stdout).map((f) => ({ time: roundTime(start + f.time), blur: f.blur }));
+}
+
+/** One full-size PNG frame at `time` seconds, to start the next scene from a chosen continuity frame. */
+export async function extractFrameAt(relativePath: string, time: number) {
+  const { ffmpeg } = getFfmpegPaths();
+  return runBinary(ffmpeg, [
+    "-hide_banner", "-nostdin", "-loglevel", "error",
+    "-ss", Math.max(0, time).toFixed(3), "-i", absolute(relativePath),
+    "-frames:v", "1", "-f", "image2pipe", "-vcodec", "png", "pipe:1",
+  ]);
 }
 
 /** A still image (e.g. a reference) shrunk to a small JPEG. */

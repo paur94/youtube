@@ -6,6 +6,7 @@ import { connection } from "next/server";
 import { Suspense } from "react";
 import { z } from "zod";
 
+import { FrameCandidates, TransitionCard } from "@/components/continuity/continuity-dashboard";
 import { PageHeader } from "@/components/page-header";
 import { AssetCard } from "@/components/production/asset-card";
 import { SceneStatusBadge } from "@/components/production/badges";
@@ -23,9 +24,11 @@ import { HIGGSFIELD_MODELS } from "@/lib/higgsfield";
 import { readSceneFrames } from "@/lib/kling";
 import { MODULES } from "@/lib/navigation";
 import { readOverlays } from "@/lib/overlays";
+import { buildContinuityView } from "@/lib/continuity/story";
 import { buildGenerationPrompt, buildVideoPrompt, findPromptConcerns, POLLABLE_JOB_STATUSES, resolveLook } from "@/lib/production";
 import { formatDialogue } from "@/lib/stories";
 import { getOpenAIConfig } from "@/server/ai/openai";
+import { sceneContinuity } from "@/server/continuity/service";
 import { loadClipMusic } from "@/server/production/service";
 import { getHedraConfig } from "@/server/providers/hedra";
 import { getHiggsfieldConfig } from "@/server/providers/higgsfield";
@@ -101,6 +104,7 @@ async function SceneData({ params }: Pick<Props, "params">) {
     .map((c) => resolveLook(c, detail.lookIds[c.id] ?? null));
   const prompt = buildGenerationPrompt({ visualPrompt: scene.visualPrompt, characters: linked, visualStyle: plan.visualStyle });
   const music = await loadClipMusic(plan, scene);
+  const continuity = await sceneContinuity(qc, sceneId);
   // Clips are prompted from the action and dialogue (no voice-over); the exact text depends on whether the
   // model animates a start image. Shown in the panel so what is sent can be checked before generating.
   const videoPromptFor = (startImage: boolean) =>
@@ -115,6 +119,7 @@ async function SceneData({ params }: Pick<Props, "params">) {
       startImage,
       voiced: true,
       music,
+      continuity: continuity?.section(startImage) ?? "",
     });
   const videoPrompts = { fromImage: videoPromptFor(true), fromText: videoPromptFor(false) };
   // The sent prompts also carry character descriptions, the plan style, action and dialogue, so a concern
@@ -294,6 +299,8 @@ async function SceneData({ params }: Pick<Props, "params">) {
         </div>
       </div>
 
+      {continuity && <SceneContinuityCard continuity={continuity} planId={plan.id} aspectRatio={plan.aspectRatio} />}
+
       <SceneQcCard qc={qc.current} />
 
       <Card>
@@ -326,5 +333,64 @@ async function SceneData({ params }: Pick<Props, "params">) {
         </CardContent>
       </Card>
     </>
+  );
+}
+
+/** Where this scene sits in the story: the cut into it, and the ending its clip leaves for the next scene. */
+function SceneContinuityCard({
+  continuity,
+  planId,
+  aspectRatio,
+}: {
+  continuity: NonNullable<Awaited<ReturnType<typeof sceneContinuity>>>;
+  planId: string;
+  aspectRatio: string;
+}) {
+  const { inputs, index } = continuity;
+  const self = inputs[index];
+  const next = inputs[index + 1] ?? null;
+  const incoming = index > 0 ? buildContinuityView(inputs).transitions[index - 1] : null;
+  const ending = self.clip?.ending ?? null;
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Story continuity</CardTitle>
+        <CardDescription>
+          This scene continues the previous one and sets up the next. The clip prompt carries a continuity section built from the
+          previous clip&apos;s actual ending; the checks appear in the pre-generation QC.{" "}
+          <Link href={`/production/${planId}#continuity`} className="underline">
+            Whole story
+          </Link>
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="grid gap-5">
+        {incoming ? (
+          <TransitionCard t={incoming} planId={planId} aspectRatio={aspectRatio} showSceneLink={false} />
+        ) : (
+          <p className="text-sm text-muted-foreground">{inputs.length > 1 ? "Opening scene: nothing to continue from." : "Single-scene story."}</p>
+        )}
+        <div className="grid gap-2">
+          <h3 className="text-sm font-medium">How this scene ends</h3>
+          {!self.clip ? (
+            <p className="text-sm text-muted-foreground">No approved clip yet.</p>
+          ) : !ending ? (
+            <p className="text-sm text-muted-foreground">
+              Clip r{self.clip.revision} isn&apos;t analysed. Use &quot;Inspect vs story&quot; on it (one OpenAI call) to record its actual
+              ending and pick the best frame for {next ? `scene ${next.number}` : "the story state"}.
+            </p>
+          ) : (
+            <>
+              <p className="text-sm">
+                {ending.summary}{" "}
+                <span className={ending.matchesPlan ? "text-emerald-300" : "text-amber-300"}>
+                  {ending.matchesPlan ? "Matches the planned ending." : "Differs from the planned ending."}
+                </span>
+              </p>
+              <FrameCandidates ending={ending} clipId={self.clip.assetId} nextNumber={next?.number ?? null} />
+            </>
+          )}
+        </div>
+      </CardContent>
+    </Card>
   );
 }

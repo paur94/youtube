@@ -89,10 +89,10 @@ export const storyInputSchema = z.object({
     .int("Use whole seconds")
     .min(MIN_DURATION_SECONDS, `At least ${MIN_DURATION_SECONDS} seconds`)
     .max(MAX_DURATION_SECONDS, `At most ${MAX_DURATION_SECONDS} seconds`),
-  tone: z.string().trim().min(2, "Describe the tone").max(80),
+  tone: z.string().trim().min(2, "Describe the tone").max(160),
   visualStyle: z.string().trim().min(2, "Describe the visual style").max(160),
   language: z.string().trim().min(2, "Enter a language").max(40),
-  notes: z.string().trim().max(2000).default(""),
+  notes: z.string().trim().max(4000).default(""),
 });
 
 export type StoryInput = z.infer<typeof storyInputSchema>;

@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 
+import { preflightResultSchema, visionClipResultSchema } from "@/lib/story-qc";
 import { storyContentSchema } from "@/lib/stories";
 import { sampleContent } from "@/test/fixtures";
 
@@ -190,5 +191,25 @@ describe("runOpenAIStructuredGeneration", () => {
     const body = JSON.parse(String(fetch.mock.calls[0][1]?.body));
     expect(body.max_output_tokens).toBe(8000);
     expect(body.text.format).toMatchObject({ name: "video_metadata", strict: true, schema: { required: ["title", "hashtags"] } });
+  });
+});
+
+describe("continuity schemas in strict mode", () => {
+  /** Every object closed with all properties required, and no keyword strict mode rejects. */
+  function assertStrict(node: unknown, path = "$"): void {
+    if (Array.isArray(node)) return node.forEach((n, i) => assertStrict(n, `${path}[${i}]`));
+    if (!node || typeof node !== "object") return;
+    const o = node as Record<string, unknown>;
+    for (const bad of ["minimum", "maximum", "minLength", "maxLength", "default", "$schema"]) expect(o[bad], `${path}.${bad}`).toBeUndefined();
+    if (o.type === "object" && o.properties) {
+      expect(o.additionalProperties, path).toBe(false);
+      expect(new Set(o.required as string[]), path).toEqual(new Set(Object.keys(o.properties as object)));
+    }
+    for (const [k, v] of Object.entries(o)) assertStrict(v, `${path}.${k}`);
+  }
+
+  it("converts the clip inspection and story check schemas", () => {
+    assertStrict(toStrictJsonSchema(visionClipResultSchema));
+    assertStrict(toStrictJsonSchema(preflightResultSchema));
   });
 });

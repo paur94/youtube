@@ -7,6 +7,9 @@ import { and, asc, desc, eq, inArray, ne } from "drizzle-orm";
 
 import { db } from "@/db";
 import { assets, characters, productionPlans, productionScenes, sceneCharacters, shortGenerations, storyCharacters } from "@/db/schema";
+import { pickTailCandidates } from "@/lib/continuity/frames";
+import type { ClipEnding, ClipEndingOutput, FrameCandidate } from "@/lib/continuity/state";
+import { effectiveTransition } from "@/lib/continuity/story";
 import { kidsContentKey, readGateState } from "@/lib/generation-qc";
 import { readSceneFrames } from "@/lib/kling";
 import { resolveLook } from "@/lib/production";
@@ -26,18 +29,20 @@ import {
   sceneQcState,
   stripCorrections,
   toQcIssues,
+  visionClipResultSchema,
   visionResultSchema,
   toQcScene,
   type VisionReport,
   visionStatus,
 } from "@/lib/story-qc";
 import type { ShortPart } from "@/lib/shorts";
-import { buildPreflightPrompt, buildVisionText, VISION_SYSTEM_PROMPT } from "@/server/ai/qc-prompt";
+import { buildClipEndingText, buildPreflightPrompt, buildVisionText, CLIP_ENDING_RULES, VISION_SYSTEM_PROMPT } from "@/server/ai/qc-prompt";
 import { getClaudeClient, getClaudeConfig, NOT_CONFIGURED_MESSAGE, runStructuredGeneration, type StructuredResult } from "@/server/ai/claude";
 import { getOpenAIConfig, OPENAI_NOT_CONFIGURED_MESSAGE, runOpenAIStructuredGeneration } from "@/server/ai/openai";
-import { downscaleImage, extractFrames, FfmpegError, getFfmpegVersion, probeMedia } from "@/server/media/ffmpeg";
-import { resolveMediaPath } from "@/server/media/storage";
+import { downscaleImage, extractFrames, FfmpegError, getFfmpegVersion, measureTailBlur, probeMedia } from "@/server/media/ffmpeg";
+import { resolveMediaPath, saveMedia } from "@/server/media/storage";
 
+import { sceneContinuity } from "../continuity/service";
 import { pickCharacterReferences } from "../production/service";
 
 export type QcResult = { ok: true; message: string } | { ok: false; message: string };
@@ -123,9 +128,10 @@ export async function loadSceneQc(sceneId: string) {
 }
 
 /** Hash of everything that shapes the scene's clip; a pre-generation review or approval only counts for it. */
-export function sceneContentKey(s: SceneQc, plan: { visualStyle: string | null }) {
+export function sceneContentKey(s: SceneQc, plan: { visualStyle: string | null }, continuityKey = "") {
   const frames = readSceneFrames(s.continuity);
   return kidsContentKey({
+    continuity: continuityKey,
     visualPrompt: s.scene.visualPrompt,
     action: s.scene.action,
     setting: s.scene.setting,
@@ -182,7 +188,8 @@ export async function runPreflight(planId: string, force = false): Promise<QcRes
   const loaded = await loadPlanQc(planId);
   if (!loaded) return { ok: false, message: "Plan not found" };
   if (!loaded.scenes.length) return { ok: false, message: "The plan has no scenes" };
-  if (!force && loaded.plan.continuity && loaded.scenes.every((s) => s.state.preflightCurrent)) {
+  // Checks made before continuity planning existed have no plan yet, so they don't count as current here.
+  if (!force && loaded.plan.continuity && loaded.scenes.every((s) => s.state.preflightCurrent && s.continuity.preflight?.plan)) {
     return { ok: true, message: "Every scene was already checked with its current script. Nothing was sent to Claude." };
   }
   const client = getClaudeClient();
@@ -206,7 +213,8 @@ export async function runPreflight(planId: string, force = false): Promise<QcRes
   const config = getClaudeConfig();
   const result = await runStructuredGeneration(
     client,
-    { ...prompt, model: config.model, effort: config.effort, maxTokens: 32_000, subject: "story QC" },
+    // Two full scene states per scene make the output several times longer than the shot lists alone.
+    { ...prompt, model: config.model, effort: config.effort, maxTokens: 64_000, subject: "story QC" },
     preflightResultSchema,
   );
   await logUsage(planId, "qc_preflight", result);
@@ -222,7 +230,15 @@ export async function runPreflight(planId: string, force = false): Promise<QcRes
       if (issues.some((i) => i.severity === "critical")) flagged++;
       const continuity: SceneContinuity = {
         ...s.continuity,
-        preflight: { specHash: s.state.specHash, checkedAt: now, model: result.model, shots: out.shots, issues, promptAdditions: out.promptAdditions.trim() },
+        preflight: {
+          specHash: s.state.specHash,
+          checkedAt: now,
+          model: result.model,
+          shots: out.shots,
+          issues,
+          promptAdditions: out.promptAdditions.trim(),
+          plan: out.continuity,
+        },
         // Corrections for issues that no longer exist are forgotten.
         corrected: (s.continuity.corrected ?? []).filter((id) => issues.some((i) => i.id === id)),
       };
@@ -282,7 +298,8 @@ export async function runVisionCheck(assetId: string, force = false): Promise<Qc
   const { current, plan, links } = loaded;
 
   const existing = readVisionReport(asset.metadata);
-  if (!force && existing && existing.specHash === current.state.specHash) {
+  // Clips inspected before ending analysis existed are worth one more look: the next scene continues from them.
+  if (!force && existing && existing.specHash === current.state.specHash && (asset.kind === "image" || existing.ending)) {
     return { ok: true, message: "Already inspected against the current script. Nothing was sent to OpenAI." };
   }
   const apiKey = process.env.OPENAI_API_KEY?.trim();
@@ -293,6 +310,7 @@ export async function runVisionCheck(assetId: string, force = false): Promise<Qc
 
   const shots = current.state.preflightCurrent ? (current.continuity.preflight?.shots ?? []) : [];
   let frames: { time: number; jpeg: Buffer }[] = [];
+  let tail: TailFrame[] = [];
   let still: Anthropic.Beta.BetaImageBlockParam | null = null;
   try {
     if (isImage) {
@@ -301,7 +319,9 @@ export async function runVisionCheck(assetId: string, force = false): Promise<Qc
     } else {
       const probe = await probeMedia(asset.filePath);
       const duration = probe.durationSeconds ?? (asset.durationSeconds ? Number(asset.durationSeconds) : current.scene.durationSeconds);
-      frames = await extractFrames(asset.filePath, pickFrameTimes(duration, shots, MAX_FRAMES));
+      // Two spread frames fewer, because the clip's last second gets its own candidates.
+      frames = await extractFrames(asset.filePath, pickFrameTimes(duration, shots, MAX_FRAMES - 2));
+      tail = await tailCandidates(asset.filePath, duration);
     }
   } catch (error) {
     return { ok: false, message: error instanceof FfmpegError ? error.message : "Could not read frames from the file" };
@@ -338,7 +358,18 @@ export async function runVisionCheck(assetId: string, force = false): Promise<Qc
     attach(still, "keyframe to inspect");
   } else {
     for (const f of frames) attach(imageBlock(f.jpeg), `clip frame at ${f.time}s`);
+    tail.forEach((f, i) =>
+      attach(
+        imageBlock(f.jpeg),
+        `TAIL candidate ${i + 1} at ${f.time.toFixed(2)}s${f.last ? " (the clip's true final frame)" : ""}${f.blur !== null ? `, blur score ${f.blur.toFixed(1)}` : ""}`,
+      ),
+    );
   }
+  // What the clip was supposed to end on, and what the next scene needs from it.
+  const continuity = tail.length ? await sceneContinuity(loaded, current.scene.id) : null;
+  const self = continuity?.inputs[continuity.index];
+  const next = continuity?.inputs[continuity.index + 1];
+  const nextTransition = continuity && next ? effectiveTransition(continuity.inputs, continuity.index + 1) : null;
   const text = [
     `Attached images, in order:\n${legend.join("\n")}`,
     buildVisionText({
@@ -349,23 +380,32 @@ export async function runVisionCheck(assetId: string, force = false): Promise<Qc
       referenceLabels,
       isImage,
     }),
+    ...(tail.length
+      ? [
+          buildClipEndingText({
+            candidates: tail.length,
+            expectedEnd: self?.plan && self.planCurrent ? self.plan.endState : null,
+            next: next ? { number: next.number, transition: nextTransition?.type ?? null, start: next.plan?.startState ?? null } : null,
+          }),
+        ]
+      : []),
   ].join("\n\n");
 
   const config = getOpenAIConfig();
-  const result = await runOpenAIStructuredGeneration(
-    { apiKey },
-    {
-      system: VISION_SYSTEM_PROMPT,
-      user: text,
-      images,
-      model: config.model,
-      effort: config.effort,
-      maxOutputTokens: 16_000,
-      subject: "vision check",
-      name: "vision_check",
-    },
-    visionResultSchema,
-  );
+  const request = {
+    system: tail.length ? `${VISION_SYSTEM_PROMPT}\n\n${CLIP_ENDING_RULES}` : VISION_SYSTEM_PROMPT,
+    user: text,
+    images,
+    model: config.model,
+    effort: config.effort,
+    // The ending adds a full scene state to the answer.
+    maxOutputTokens: tail.length ? 24_000 : 16_000,
+    subject: "vision check",
+    name: "vision_check",
+  };
+  const result = tail.length
+    ? await runOpenAIStructuredGeneration({ apiKey }, request, visionClipResultSchema)
+    : await runOpenAIStructuredGeneration({ apiKey }, request, visionResultSchema);
   await logUsage(plan.id, "qc_vision", result);
   if (!result.ok) return { ok: false, message: result.message };
 
@@ -379,6 +419,7 @@ export async function runVisionCheck(assetId: string, force = false): Promise<Qc
     summary: result.data.summary.trim(),
     promptAdditions: result.data.promptAdditions.trim(),
   };
+  if ("ending" in result.data) report.ending = await toClipEnding(result.data.ending as ClipEndingOutput, tail, current.scene.id);
   // Re-read inside the update so a concurrent metadata change (e.g. a download error note) isn't lost.
   await db.transaction(async (tx) => {
     const [row] = await tx.select({ metadata: assets.metadata }).from(assets).where(eq(assets.id, asset.id)).for("update");
@@ -395,6 +436,63 @@ export async function runVisionCheck(assetId: string, force = false): Promise<Qc
         : status === "warn"
           ? "Inspected: minor mismatches only. Review them."
           : "Inspected: the picture matches the story.",
+  };
+}
+
+// ---------- Clip ending (Story Continuity Engine) ----------
+
+type TailFrame = { time: number; blur: number | null; last: boolean; jpeg: Buffer };
+
+/**
+ * Candidate continuity frames from the clip's last second: blur is measured locally on every frame, then the true
+ * final frame and the sharpest frame of each earlier window are extracted. Empty when FFmpeg can't measure them;
+ * the inspection then runs without ending analysis.
+ */
+async function tailCandidates(filePath: string, duration: number): Promise<TailFrame[]> {
+  try {
+    const picked = pickTailCandidates(await measureTailBlur(filePath, duration));
+    const out: TailFrame[] = [];
+    for (const p of picked) {
+      // A millisecond before the frame's timestamp, so the seek can't land past the clip's final frame.
+      const [frame] = await extractFrames(filePath, [Math.max(0, p.time - 0.001)]).catch(() => []);
+      if (frame) out.push({ ...p, jpeg: frame.jpeg });
+    }
+    return out;
+  } catch (error) {
+    console.error("tailCandidates failed", error);
+    return [];
+  }
+}
+
+/** Saves the candidate previews and resolves the inspector's pick to a clip time. */
+async function toClipEnding(out: ClipEndingOutput, tail: TailFrame[], sceneId: string): Promise<ClipEnding> {
+  const candidates: FrameCandidate[] = [];
+  for (const [i, f] of tail.entries()) {
+    const saved = await saveMedia(new Uint8Array(f.jpeg), "image/jpeg", `scenes/${sceneId}/frames`).catch(() => null);
+    candidates.push({
+      time: f.time,
+      blur: f.blur,
+      filePath: saved?.filePath ?? null,
+      problems: out.candidateNotes.find((n) => Math.round(n.candidate) === i + 1)?.problems.trim() ?? "",
+      last: f.last,
+    });
+  }
+  const chosen = tail[Math.round(out.bestFrame.candidate) - 1] ?? tail[tail.length - 1];
+  let verdict = out.bestFrame.verdict;
+  // Keep the verdict consistent with the frame actually picked.
+  if (verdict === "use_nearby" && chosen.last) verdict = "use_last";
+  if (verdict === "use_last" && !chosen.last) verdict = "use_nearby";
+  return {
+    state: out.state,
+    matchesPlan: out.matchesPlan,
+    summary: out.summary.trim(),
+    candidates,
+    best: {
+      time: chosen.time,
+      verdict,
+      reason: out.bestFrame.reason.trim(),
+      transitionImagePrompt: verdict === "needs_transition_image" ? out.bestFrame.transitionImagePrompt.trim() : "",
+    },
   };
 }
 
@@ -423,7 +521,8 @@ export async function applyPromptCorrections(sceneId: string): Promise<QcResult>
   const open = [...s.state.issues, ...(failed?.issues ?? [])].filter((i) => !dismissed.has(i.id));
   // The pre-generation review of the current version adds its open findings and requirements too.
   const review = readGateState(s.continuity.gate).review;
-  const reviewCurrent = review && review.contentKey === sceneContentKey(s, loaded.plan) ? review : null;
+  const continuityKey = (await sceneContinuity(loaded, sceneId))?.key ?? "";
+  const reviewCurrent = review && review.contentKey === sceneContentKey(s, loaded.plan, continuityKey) ? review : null;
   const reviewFixes = (reviewCurrent?.checks ?? []).filter((c) => c.status !== "passed" && c.fix && !dismissed.has(c.id)).map((c) => c.fix!);
   const additions = [
     s.state.preflightCurrent ? (s.continuity.preflight?.promptAdditions ?? "") : "",

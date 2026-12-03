@@ -38,7 +38,8 @@ import {
   type SceneFormState,
   scenesFromStory,
 } from "@/lib/production";
-import { extractLastFrame, FfmpegError } from "@/server/media/ffmpeg";
+import { continuitySectionFor, loadSceneContinuity } from "@/server/continuity/scene";
+import { extractFrameAt, extractLastFrame, FfmpegError } from "@/server/media/ffmpeg";
 import { downloadMedia, MediaError, saveMedia } from "@/server/media/storage";
 import { getHiggsfieldClient } from "@/server/providers/higgsfield";
 import { getReplicateClient } from "@/server/providers/replicate";
@@ -474,7 +475,9 @@ export async function generateScene(sceneId: string, options: z.input<typeof gen
       const gate = await sceneVideoGateBlocker(id.data, parsed.data.modelId, parsed.data.startAssetId ?? null);
       if (gate) return { ok: false, message: gate };
     }
-    result = await submitApiGeneration({ sceneId: id.data, ...parsed.data });
+    // The story continuity section is part of what the gate approved (its content key covers it).
+    const continuity = await continuitySectionFor(id.data, parsed.data.modelId);
+    result = await submitApiGeneration({ sceneId: id.data, ...parsed.data, continuity });
   } catch (error) {
     console.error("generateScene failed", error);
     return { ok: false, message: DB_ERROR };
@@ -605,6 +608,7 @@ export async function startManualJob(sceneId: string, outputKind: string): Promi
         .where(eq(sceneCharacters.sceneId, id.data))
     ).map(({ lookId, ...c }) => resolveLook(c, lookId));
     const music = kind.data === "video" ? await loadClipMusic(row.plan, row.scene) : null;
+    const continuity = kind.data === "video" ? ((await loadSceneContinuity(id.data))?.section(false) ?? "") : "";
     await db.transaction(async (tx) => {
       await tx.insert(generationJobs).values({
         sceneId: id.data,
@@ -626,6 +630,7 @@ export async function startManualJob(sceneId: string, outputKind: string): Promi
                 startImage: false,
                 voiced: true,
                 music,
+                continuity,
               })
             : buildGenerationPrompt({
                 visualPrompt: row.scene.visualPrompt,
@@ -889,13 +894,16 @@ export async function setSceneImageAsReference(assetId: string): Promise<ActionR
 }
 
 /**
- * Saves the last frame of an approved scene clip as an image of the next scene, so the next clip
- * can start exactly where this one ends. The frame comes from a clip a person already approved, so
- * it's approved too and shows up first in the next scene's start images.
+ * Saves a frame of an approved scene clip as an image of the next scene, so the next clip can start exactly
+ * where this one ends: the true last frame by default, or the continuity frame a person picked (`frameTime`,
+ * seconds into the clip; see the clip inspection's ending analysis). The frame comes from a clip a person
+ * already approved, so it's approved too and shows up first in the next scene's start images.
  */
-export async function sendLastFrameToNextScene(assetId: string): Promise<ActionResult> {
+export async function sendLastFrameToNextScene(assetId: string, frameTime: number | null = null): Promise<ActionResult> {
   const id = idSchema.safeParse(assetId);
   if (!id.success) return { ok: false, message: "Invalid asset" };
+  const time = z.number().min(0).max(600).nullable().safeParse(frameTime);
+  if (!time.success) return { ok: false, message: "Invalid frame time" };
 
   let source: typeof assets.$inferSelect | undefined;
   let next: { id: string; position: number } | undefined;
@@ -928,7 +936,7 @@ export async function sendLastFrameToNextScene(assetId: string): Promise<ActionR
 
   let saved: Awaited<ReturnType<typeof saveMedia>>;
   try {
-    const png = await extractLastFrame(source.filePath);
+    const png = time.data === null ? await extractLastFrame(source.filePath) : await extractFrameAt(source.filePath, time.data);
     saved = await saveMedia(new Uint8Array(png), "image/png", `scenes/${nextScene.id}`);
   } catch (error) {
     return {
@@ -949,14 +957,17 @@ export async function sendLastFrameToNextScene(assetId: string): Promise<ActionR
         filePath: saved.filePath,
         contentType: saved.contentType,
         sizeBytes: saved.sizeBytes,
-        metadata: { lastFrameOfAssetId: source.id, lastFrameOfScene: sceneNumber },
+        metadata: { lastFrameOfAssetId: source.id, lastFrameOfScene: sceneNumber, ...(time.data !== null ? { frameTime: time.data } : {}) },
       });
       await tx
         .update(assets)
         .set({
           status: "approved",
           reviewedAt: new Date(),
-          reviewNotes: `Last frame of scene ${sceneNumber} r${source.revision}`,
+          reviewNotes:
+            time.data === null
+              ? `Last frame of scene ${sceneNumber} r${source.revision}`
+              : `Frame at ${time.data.toFixed(2)}s of scene ${sceneNumber} r${source.revision}`,
         })
         .where(eq(assets.id, row.id));
       await syncSceneStatus(tx, nextScene.id);

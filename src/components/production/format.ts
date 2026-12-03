@@ -46,6 +46,7 @@ export function toAssetItem(
       checkedAt: report ? dateTimeFormat.format(new Date(report.checkedAt)) : null,
       thumbnailNote: report && !report.thumbnail.ok ? report.thumbnail.note : null,
     },
+    continuityFrame: report?.ending ? { time: report.ending.best.time, verdict: report.ending.best.verdict } : null,
   };
 }
 

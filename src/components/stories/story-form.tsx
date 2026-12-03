@@ -58,7 +58,7 @@ function briefFromIdea(idea: IdeaOption | undefined): Partial<Brief> {
     topic: idea.description,
     learningObjective: idea.learningObjective || undefined,
     targetDurationSeconds: FORMAT_DURATION[idea.format],
-    notes: idea.notes.slice(0, 2000),
+    notes: idea.notes.slice(0, 4000),
   };
 }
 
@@ -229,7 +229,7 @@ export function StoryForm({
               name="tone"
               required
               minLength={2}
-              maxLength={80}
+              maxLength={160}
               list={`${id}-tone-list`}
               defaultValue={defaults.tone ?? TONE_SUGGESTIONS[0]}
               aria-invalid={!!errors?.tone}
@@ -262,7 +262,7 @@ export function StoryForm({
             id={`${id}-notes`}
             name="notes"
             rows={2}
-            maxLength={2000}
+            maxLength={4000}
             defaultValue={defaults.notes}
             placeholder="Songs, running jokes, things to avoid…"
           />
