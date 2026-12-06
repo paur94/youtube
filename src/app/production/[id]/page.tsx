@@ -37,6 +37,7 @@ import { getClaudeConfig } from "@/server/ai/claude";
 import { getOpenAIConfig } from "@/server/ai/openai";
 import { getHiggsfieldConfig } from "@/server/providers/higgsfield";
 import { getKieConfig } from "@/server/providers/kie";
+import { jobProvidersLabel } from "@/components/production/format";
 import { getReplicateConfig } from "@/server/providers/replicate";
 import { getStoryContinuity } from "@/server/continuity/service";
 import { getPlanQcOverview, loadPlanQc } from "@/server/qc/service";
@@ -87,7 +88,8 @@ async function PlanData({ params }: Pick<PageProps<"/production/[id]">, "params"
 
   const progress = summarizeProgress(plan.scenes);
   const costs = summarizeCosts(plan.jobs);
-  const activeApiJobs = plan.jobs.filter((j) => j.mode === "api" && POLLABLE_JOB_STATUSES.includes(j.status)).length;
+  const activeJobs = plan.jobs.filter((j) => j.mode === "api" && POLLABLE_JOB_STATUSES.includes(j.status));
+  const activeApiJobs = activeJobs.length;
   const totalSeconds = plan.scenes.reduce((sum, s) => sum + s.durationSeconds, 0);
   const higgsfield = getHiggsfieldConfig();
 
@@ -139,7 +141,7 @@ async function PlanData({ params }: Pick<PageProps<"/production/[id]">, "params"
             <CardContent className="grid gap-3">
               <ProgressBar progress={progress} />
               <ProgressLegend progress={progress} />
-              <JobPoller planId={plan.id} active={higgsfield.configured || getReplicateConfig().configured || getKieConfig().configured ? activeApiJobs : 0} />
+              <JobPoller planId={plan.id} active={higgsfield.configured || getReplicateConfig().configured || getKieConfig().configured ? activeApiJobs : 0} providers={jobProvidersLabel(activeJobs)} />
             </CardContent>
           </Card>
 

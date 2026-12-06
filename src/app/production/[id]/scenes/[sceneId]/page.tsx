@@ -10,9 +10,10 @@ import { FrameCandidates, TransitionCard } from "@/components/continuity/continu
 import { PageHeader } from "@/components/page-header";
 import { AssetCard } from "@/components/production/asset-card";
 import { SceneStatusBadge } from "@/components/production/badges";
-import { toAssetItem, toJobItem } from "@/components/production/format";
+import { jobProvidersLabel, toAssetItem, toJobItem } from "@/components/production/format";
 import { GenerationPanel } from "@/components/production/generation-panel";
 import { JobList } from "@/components/production/job-list";
+import { MergePreviewButton } from "@/components/production/merge-preview-button";
 import { DeleteSceneButton, JobPoller } from "@/components/production/plan-actions";
 import { SceneForm } from "@/components/production/scene-form";
 import { SceneReferencePicker } from "@/components/qc/qc-actions";
@@ -144,7 +145,8 @@ async function SceneData({ params }: Pick<Props, "params">) {
   ];
   const revisions = new Map(detail.assets.map((a) => [a.id, a.revision]));
   const overlays = readOverlays(scene.overlays);
-  const activeApiJobs = detail.jobs.filter((j) => j.mode === "api" && POLLABLE_JOB_STATUSES.includes(j.status)).length;
+  const activeJobs = detail.jobs.filter((j) => j.mode === "api" && POLLABLE_JOB_STATUSES.includes(j.status));
+  const activeApiJobs = activeJobs.length;
 
   const characterReferences = linked.map((c) => ({
     name: c.name,
@@ -205,6 +207,7 @@ async function SceneData({ params }: Pick<Props, "params">) {
         icon={MODULES.production.icon}
       >
         <SceneStatusBadge status={scene.status} />
+        <MergePreviewButton planId={plan.id} />
         <DeleteSceneButton sceneId={scene.id} planId={plan.id} title={scene.title} />
       </PageHeader>
 
@@ -292,7 +295,7 @@ async function SceneData({ params }: Pick<Props, "params">) {
               <CardTitle>Generation history</CardTitle>
             </CardHeader>
             <CardContent className="grid gap-3">
-              <JobPoller sceneId={scene.id} active={higgsfield.configured || getReplicateConfig().configured ? activeApiJobs : 0} />
+              <JobPoller sceneId={scene.id} active={higgsfield.configured || getReplicateConfig().configured || getKieConfig().configured ? activeApiJobs : 0} providers={jobProvidersLabel(activeJobs)} />
               <JobList jobs={detail.jobs.map(toJobItem)} />
             </CardContent>
           </Card>

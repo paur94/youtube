@@ -101,6 +101,7 @@ export async function getPlan(id: string) {
         sceneId: generationJobs.sceneId,
         mode: generationJobs.mode,
         status: generationJobs.status,
+        model: generationJobs.model,
         estimatedCostUsd: generationJobs.estimatedCostUsd,
       })
       .from(generationJobs)

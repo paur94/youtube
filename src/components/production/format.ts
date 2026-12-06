@@ -50,9 +50,21 @@ export function toAssetItem(
   };
 }
 
+/** Display name of the service an API job runs on, from its model id. */
+export function jobProviderName(model: string | null): string {
+  const provider = model ? getHiggsfieldModel(model)?.provider : undefined;
+  return provider === "replicate" ? "Replicate" : provider === "kie" ? "kie.ai" : "Higgsfield";
+}
+
+/** Provider names of a set of jobs, deduplicated, joined for a sentence ("Replicate & kie.ai"). */
+export function jobProvidersLabel(jobs: Pick<GenerationJob, "model">[]): string {
+  return [...new Set(jobs.map((j) => jobProviderName(j.model)))].join(" & ");
+}
+
 export function toJobItem(job: GenerationJob): JobItem {
   return {
     id: job.id,
+    providerName: jobProviderName(job.model),
     mode: job.mode,
     status: job.status,
     modelLabel: job.model ? (getHiggsfieldModel(job.model)?.label ?? job.model) : "Higgsfield web app",

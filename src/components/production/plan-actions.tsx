@@ -378,10 +378,21 @@ export function AssemblyPanel({
 }
 
 /**
- * While API jobs are queued or running, asks the server to poll Higgsfield and refreshes the page
+ * While API jobs are queued or running, asks the server to poll their providers and refreshes the page
  * when something changed. Slows down when nothing changes; stops when no job is active.
  */
-export function JobPoller({ planId, sceneId, active }: { planId?: string; sceneId?: string; active: number }) {
+export function JobPoller({
+  planId,
+  sceneId,
+  active,
+  providers,
+}: {
+  planId?: string;
+  sceneId?: string;
+  active: number;
+  /** Who the active jobs run on, e.g. "Replicate" or "Higgsfield & Replicate". */
+  providers?: string;
+}) {
   const router = useRouter();
   const delay = useRef(5000);
   const warned = useRef(false);
@@ -425,7 +436,7 @@ export function JobPoller({ planId, sceneId, active }: { planId?: string; sceneI
   return (
     <p className="flex items-center gap-2 text-xs text-muted-foreground" aria-live="polite">
       <span className="size-2 animate-pulse rounded-full bg-violet-400" />
-      {active} Higgsfield {active === 1 ? "job" : "jobs"} running. Checking status automatically.
+      {active} {providers ? `${providers} ` : ""}{active === 1 ? "job" : "jobs"} running. Checking status automatically.
     </p>
   );
 }

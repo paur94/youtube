@@ -13,6 +13,8 @@ export type JobItem = {
   id: string;
   mode: JobMode;
   status: JobStatus;
+  /** Service the job runs on (Higgsfield, Replicate, kie.ai). */
+  providerName: string;
   modelLabel: string;
   outputKind: string;
   attempt: number;
@@ -42,7 +44,7 @@ export function JobList({ jobs }: { jobs: JobItem[] }) {
         return (
           <li key={job.id} className="grid gap-1.5 rounded-lg border bg-background/40 p-2.5 text-sm">
             <div className="flex flex-wrap items-center gap-1.5">
-              <ModeBadge mode={job.mode} />
+              <ModeBadge mode={job.mode} provider={job.providerName} />
               <JobStatusBadge status={job.status} />
               <span className="text-xs text-muted-foreground">
                 {job.outputKind} · {job.modelLabel}
@@ -52,7 +54,7 @@ export function JobList({ jobs }: { jobs: JobItem[] }) {
             <p className="text-xs text-muted-foreground">
               {job.createdAt}
               {job.mode === "api" &&
-                (usd !== null && Number.isFinite(usd) ? ` · est. ${formatUsd(usd)}` : " · cost unknown (Higgsfield gave no estimate, see its billing page)")}
+                (usd !== null && Number.isFinite(usd) ? ` · est. ${formatUsd(usd)}` : ` · cost unknown (${job.providerName} gave no estimate, see its billing page)`)}
               {job.externalRequestId && ` · request ${job.externalRequestId.slice(0, 8)}`}
             </p>
             {job.error && <p className="text-xs text-rose-300">{job.error}</p>}

@@ -74,9 +74,9 @@ export function CharacterStatusBadge({ status }: { status: CharacterStatus }) {
 }
 
 /** Makes it obvious whether something ran through the API or was done by hand. */
-export function ModeBadge({ mode }: { mode: JobMode }) {
+export function ModeBadge({ mode, provider }: { mode: JobMode; provider?: string }) {
   return mode === "api" ? (
-    <Badge variant="outline" className="border-primary/40 text-primary" title="Submitted automatically through the Higgsfield API">
+    <Badge variant="outline" className="border-primary/40 text-primary" title={`Submitted automatically through the ${provider ?? "provider"} API`}>
       <BotIcon />
       API
     </Badge>
