@@ -136,10 +136,14 @@ export function checkKlingImageCounts(counts: KlingImageCounts): string | null {
 
 /**
  * Tells Kling what each keyframe is, using its @image_N numbering (start first, then middle images in order,
- * then the end image). Empty when only a start image is sent, since that case needs no explanation.
+ * then the end image; reference images follow). Empty when only a start image is sent, since that case needs no
+ * explanation.
  */
-export function describeKlingFrames(counts: Pick<KlingImageCounts, "middle" | "end">) {
-  if (!counts.middle && !counts.end) return "";
+export function describeKlingFrames(counts: Pick<KlingImageCounts, "middle" | "end" | "references">) {
+  if (!counts.middle && !counts.end) {
+    // With references attached, @image_1 must be named so the model doesn't read it as one of them.
+    return counts.references ? "@image_1 is the first frame of the clip." : "";
+  }
   const parts = ["@image_1 is the first frame."];
   if (counts.middle) {
     const first = 2;

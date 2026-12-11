@@ -531,6 +531,13 @@ describe("describeReferenceImages", () => {
     expect(text).toContain("@image_3 and @image_4 show the setting, props and objects");
     expect(describeReferenceImages([], 1, true)).toMatch(/^@image_1 shows the setting/);
   });
+
+  it("numbers references after Kling's frames when they come first", () => {
+    const text = describeReferenceImages([["Mila"], ["Papa"]], 2, true, 3);
+    expect(text).toContain("@image_3 shows Mila; @image_4 shows Papa");
+    expect(text).toContain("@image_5 and @image_6 show the setting");
+    expect(describeReferenceImages([], 1, false, 2)).toMatch(/^Image 2 shows the setting/);
+  });
 });
 
 describe("findPromptConcerns", () => {

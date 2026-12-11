@@ -96,7 +96,8 @@ export function KlingFramesPicker({
         <p className="text-xs text-muted-foreground">
           The clip opens on the start image, passes through the middle images in order and ends on the end image.
           Kling numbers them @image_1, @image_2, … in that order; the prompt explains each one. Up to {KLING_MAX_IMAGES} images in
-          total ({KLING_MAX_MIDDLE_IMAGES} middle at most). Each must be {KLING_IMAGE_RULES}.
+          total ({KLING_MAX_MIDDLE_IMAGES} middle at most). Each must be {KLING_IMAGE_RULES}. Character and scene reference
+          images follow the frames and fill whatever slots are left; references Kling can&apos;t read are left out.
         </p>
       </div>
 

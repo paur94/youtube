@@ -1,5 +1,6 @@
 import type { AspectRatio, AssetKind } from "./production";
 import type { KIE_PROVIDER } from "./kie";
+import { KLING_MAX_IMAGES } from "./kling";
 import type { REPLICATE_PROVIDER } from "./replicate";
 
 // Only endpoints and parameters published in Higgsfield's API docs and OpenAPI spec
@@ -193,12 +194,15 @@ export const HIGGSFIELD_MODELS: readonly HiggsfieldModel[] = [
   },
   {
     id: "replicate-kling-4-i2v",
-    label: "Kling 4.0 via Replicate (start, middle & end frames to video, 720p, sound, ~$1.57 per 10s)",
+    label: "Kling 4.0 via Replicate (start, middle & end frames + character references to video, 720p, sound, ~$1.57 per 10s)",
     path: REPLICATE_KLING_PATH,
     output: "video",
     input: "image",
     imageField: "start_image",
     frames: { middleField: "middle_images", endField: "end_image" },
+    // References share Kling's 10-image total with the frames; the start image always takes one slot.
+    maxReferenceImages: 9,
+    referenceField: "reference_images",
     durationRange: [3, 30],
     supportsNegativePrompt: false,
     fixedBody: REPLICATE_KLING_BODY,
@@ -300,7 +304,12 @@ export function buildRequestBody(model: HiggsfieldModel, params: GenerationParam
   }
   if (model.aspectRatios) body.aspect_ratio = pickAspectRatio(model.aspectRatios, params.aspectRatio);
   if (model.maxReferenceImages && params.referenceUrls?.length) {
-    body[model.referenceField ?? "image_urls"] = params.referenceUrls.slice(0, model.maxReferenceImages);
+    // Kling counts frames and references together; frames are explicit picks, so references give way.
+    const frameImages = model.frames
+      ? Number(Boolean(params.imageUrl)) + (params.middleImageUrls?.length ?? 0) + Number(Boolean(params.endImageUrl))
+      : 0;
+    const slots = model.frames ? Math.min(model.maxReferenceImages, KLING_MAX_IMAGES - frameImages) : model.maxReferenceImages;
+    if (slots > 0) body[model.referenceField ?? "image_urls"] = params.referenceUrls.slice(0, slots);
   }
   if (model.maxImages) body[model.imageCountField ?? "num_images"] = Math.min(model.maxImages, Math.max(1, params.numImages ?? 1));
   const duration = modelDuration(model, params.durationSeconds);

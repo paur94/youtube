@@ -740,11 +740,12 @@ function joinNames(names: string[]) {
  * Tells a reference-image model which attached image shows which characters, in upload order.
  * One image can show several characters (e.g. an approved group keyframe). `sceneImages` follow
  * the character images: extra scene references (props, places, an approved keyframe). `tagged` names the
- * images as @image_1, @image_2, ..., the syntax Kling 4.0 documents for referring to its images.
+ * images as @image_1, @image_2, ..., the syntax Kling 4.0 documents for referring to its images. `firstImage` is
+ * the number of the first reference, for Kling requests whose start/middle/end frames come before the references.
  */
-export function describeReferenceImages(images: string[][], sceneImages = 0, tagged = false) {
+export function describeReferenceImages(images: string[][], sceneImages = 0, tagged = false, firstImage = 1) {
   if (!images.length && !sceneImages) return "";
-  const name = (n: number) => (tagged ? `@image_${n}` : `image ${n}`);
+  const name = (n: number) => (tagged ? `@image_${n + firstImage - 1}` : `image ${n + firstImage - 1}`);
   const parts: string[] = [];
   if (images.length) {
     const list = images.map((names, i) => `${name(i + 1)} shows ${joinNames(names)}`).join("; ");
@@ -762,8 +763,8 @@ export function describeReferenceImages(images: string[][], sceneImages = 0, tag
         ? `${name(first)} shows`
         : `${joinNames(Array.from({ length: sceneImages }, (_, i) => name(first + i)))} show`
       : sceneImages === 1
-        ? `Image ${first} shows`
-        : `Images ${first} to ${last} show`;
+        ? `Image ${first + firstImage - 1} shows`
+        : `Images ${first + firstImage - 1} to ${last + firstImage - 1} show`;
     parts.push(`${range} the setting, props and objects of this scene: keep their shapes, colours and number exactly the same.`);
   }
   return parts.join(" ");

@@ -85,6 +85,10 @@ describe("describeKlingFrames", () => {
     expect(text).toContain("@image_2, @image_3 and @image_4 are keyframes the clip passes through in that order");
     expect(text).toContain("@image_5 is the last frame.");
   });
+
+  it("names the start frame when only references follow it", () => {
+    expect(describeKlingFrames({ middle: 0, end: false, references: 2 })).toBe("@image_1 is the first frame of the clip.");
+  });
 });
 
 describe("readSceneFrames", () => {
@@ -166,6 +170,34 @@ describe("Kling 4.0 keyframe requests", () => {
       end_image: "https://x/end.png",
       duration: 10,
     });
+  });
+
+  it("sends reference images with the frames, capped so all images stay within Kling's total", () => {
+    const refs = Array.from({ length: 10 }, (_, i) => `https://x/r${i + 1}.png`);
+    const onlyStart = buildRequestBody(kling, { prompt: "p", aspectRatio: "9:16", durationSeconds: 5, imageUrl: "https://x/s.png", referenceUrls: refs });
+    expect(onlyStart.start_image).toBe("https://x/s.png");
+    expect(onlyStart.reference_images).toEqual(refs.slice(0, KLING_MAX_IMAGES - 1));
+    const withFrames = buildRequestBody(kling, {
+      prompt: "p",
+      aspectRatio: "9:16",
+      durationSeconds: 5,
+      imageUrl: "https://x/s.png",
+      middleImageUrls: ["https://x/m1.png", "https://x/m2.png"],
+      endImageUrl: "https://x/e.png",
+      referenceUrls: refs,
+    });
+    expect(withFrames.reference_images).toEqual(refs.slice(0, 6));
+    expectDocumented(withFrames);
+    const full = buildRequestBody(kling, {
+      prompt: "p",
+      aspectRatio: "9:16",
+      durationSeconds: 5,
+      imageUrl: "https://x/s.png",
+      middleImageUrls: Array.from({ length: 8 }, (_, i) => `https://x/m${i}.png`),
+      endImageUrl: "https://x/e.png",
+      referenceUrls: refs,
+    });
+    expect(full).not.toHaveProperty("reference_images");
   });
 
   it("omits empty keyframe fields and never sends them for Wan 3.0", () => {

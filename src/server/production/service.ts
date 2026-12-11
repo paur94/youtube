@@ -45,6 +45,7 @@ import {
   checkKlingImage,
   checkKlingImageCounts,
   describeKlingFrames,
+  KLING_MAX_IMAGES,
   readImageSize,
   readSceneFrames,
   type SceneFrames,
@@ -428,7 +429,7 @@ async function checkedKlingUpload(provider: ApiProvider, asset: Asset, role: str
   return asset.sourceUrl;
 }
 
-type PreparedKeyframes = { startUrl: string; middleUrls: string[]; endUrl: string | undefined; promptNote: string };
+type PreparedKeyframes = { startUrl: string; middleUrls: string[]; endUrl: string | undefined; frameAssetIds: string[] };
 
 /**
  * Loads the scene's saved Kling keyframes, checks them with the start image against the documented limits
@@ -469,12 +470,7 @@ async function prepareKeyframes(
   const urls = await Promise.all(keyframes.map(({ id, role }) => checkedKlingUpload(provider, byId.get(id)!.asset, role)));
   const middleUrls = urls.slice(0, frames.middleAssetIds.length);
   const endUrl = frames.endAssetId ? urls[urls.length - 1] : undefined;
-  return {
-    startUrl,
-    middleUrls,
-    endUrl,
-    promptNote: describeKlingFrames({ middle: middleUrls.length, end: Boolean(endUrl) }),
-  };
+  return { startUrl, middleUrls, endUrl, frameAssetIds: [start.id, ...ids] };
 }
 
 export type SubmitOptions = {
@@ -558,6 +554,8 @@ export async function submitApiGeneration(options: SubmitOptions): Promise<Servi
   let imageUrl: string | undefined;
   let middleImageUrls: string[] | undefined;
   let endImageUrl: string | undefined;
+  // Images already sent as Kling start/middle/end frames: they take reference slots and aren't sent twice.
+  let frameAssetIds: string[] = [];
   if (model.input === "image") {
     if (!options.startAssetId) return { ok: false, message: `${model.label} needs an approved start image` };
     const [start] = await db.select().from(assets).where(eq(assets.id, options.startAssetId));
@@ -571,7 +569,7 @@ export async function submitApiGeneration(options: SubmitOptions): Promise<Servi
         imageUrl = prepared.startUrl;
         middleImageUrls = prepared.middleUrls;
         endImageUrl = prepared.endUrl;
-        if (prepared.promptNote) prompt = `${prompt}\n\n${prepared.promptNote}`;
+        frameAssetIds = prepared.frameAssetIds;
       } else {
         imageUrl = (await publicImageUrl(client, start)) ?? undefined;
         if (!imageUrl) return { ok: false, message: "The start image file is missing" };
@@ -581,33 +579,53 @@ export async function submitApiGeneration(options: SubmitOptions): Promise<Servi
     }
   }
 
+  // Kling numbers its images start, middle, end, then references, all within one 10-image total.
+  const frameImages = model.frames ? 1 + (middleImageUrls?.length ?? 0) + (endImageUrl ? 1 : 0) : 0;
   let referenceUrls: string[] | undefined;
-  if (model.maxReferenceImages) {
+  let referenceNote = "";
+  /** References left out because Kling can't read them; the run goes ahead without them. */
+  const skippedReferences: string[] = [];
+  const referenceSlots = model.maxReferenceImages
+    ? model.frames
+      ? Math.min(model.maxReferenceImages, KLING_MAX_IMAGES - frameImages)
+      : model.maxReferenceImages
+    : 0;
+  if (referenceSlots > 0) {
     const sceneRefIds = readSceneContinuity(scene.continuity).referenceAssetIds;
-    const refs = (await pickCharacterReferences(loaded.characters, sceneRefIds)).slice(0, model.maxReferenceImages);
+    const refs = (await pickCharacterReferences(loaded.characters, sceneRefIds)).slice(0, referenceSlots);
     // Extra scene references (props, places, keyframes) fill the remaining slots.
     const sceneRefs = sceneRefIds.length
       ? (await db.select().from(assets).where(and(inArray(assets.id, sceneRefIds), eq(assets.kind, "image"), ne(assets.status, "rejected"))))
-          .filter((a) => !refs.some((r) => r.asset.id === a.id))
+          .filter((a) => !refs.some((r) => r.asset.id === a.id) && !frameAssetIds.includes(a.id))
           .sort((a, b) => sceneRefIds.indexOf(a.id) - sceneRefIds.indexOf(b.id))
-          .slice(0, model.maxReferenceImages - refs.length)
+          .slice(0, referenceSlots - refs.length)
       : [];
+    // Kling rejects WebP/GIF and small or extreme images. A reference is extra help, not a required input, so
+    // one Kling can't read is left out (and reported) instead of failing the whole request.
+    const uploadReference = async (asset: Asset, role: string) => {
+      if (!model.imageTags) return publicImageUrl(client, asset, role);
+      try {
+        return await checkedKlingUpload(client, asset, role);
+      } catch (error) {
+        if (!(error instanceof MediaError)) throw error;
+        skippedReferences.push(error.message);
+        return null;
+      }
+    };
     try {
       const uploaded = await Promise.all(
         refs.map(async (r) => ({
           names: r.names,
-          url: await publicImageUrl(client, r.asset, `reference image for ${r.names.join(" and ")}`),
+          url: await uploadReference(r.asset, `reference image for ${r.names.join(" and ")}`),
         })),
       );
       const usable = uploaded.filter((r): r is { names: string[]; url: string } => Boolean(r.url));
-      const sceneUrls = (await Promise.all(sceneRefs.map((a) => publicImageUrl(client, a, "scene reference image")))).filter(
+      const sceneUrls = (await Promise.all(sceneRefs.map((a) => uploadReference(a, "scene reference image")))).filter(
         (u): u is string => Boolean(u),
       );
       if (usable.length || sceneUrls.length) {
         referenceUrls = [...usable.map((r) => r.url), ...sceneUrls];
-        prompt = `${prompt}
-
-${describeReferenceImages(usable.map((r) => r.names), sceneUrls.length, model.imageTags)}`;
+        referenceNote = describeReferenceImages(usable.map((r) => r.names), sceneUrls.length, model.imageTags, frameImages + 1);
       }
     } catch (error) {
       return {
@@ -616,6 +634,11 @@ ${describeReferenceImages(usable.map((r) => r.names), sceneUrls.length, model.im
       };
     }
   }
+  // Frames are described first, then the references, matching Kling's @image_N order.
+  const framesNote = model.frames
+    ? describeKlingFrames({ middle: middleImageUrls?.length ?? 0, end: Boolean(endImageUrl), references: referenceUrls?.length ?? 0 })
+    : "";
+  prompt = [prompt, framesNote, referenceNote].filter(Boolean).join("\n\n");
 
   const aspectRatio = (ASPECT_RATIOS as readonly string[]).includes(plan.aspectRatio)
     ? (plan.aspectRatio as AspectRatio)
@@ -651,7 +674,11 @@ ${describeReferenceImages(usable.map((r) => r.names), sceneUrls.length, model.im
     })
     .returning({ id: generationJobs.id });
 
-  return sendJob(job.id, scene.id, client.label, () => client.submit(body, idempotencyKey));
+  const result = await sendJob(job.id, scene.id, client.label, () => client.submit(body, idempotencyKey));
+  if (result.ok && skippedReferences.length) {
+    return { ok: true, message: `${result.message} Left out references Kling can't read: ${skippedReferences.join("; ")}.` };
+  }
+  return result;
 }
 
 function providerLabel(provider: string) {
